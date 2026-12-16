@@ -54,7 +54,8 @@ const (
 	// that never answer would stall everybody's new connections.
 	maxClientDialing = 256
 	dialTimeout      = 10 * time.Second
-	tcpDrainTimeout  = 2 * time.Minute
+	// How long a flow that one side has finished may stay quiet before it is ended; see relayTCP.
+	tcpDrainTimeout = 2 * time.Minute
 	// A UDP "connection" has no end of its own: like a home router, the phone forgets one after it carried
 	// nothing either way for this long. A sleeping device's calls and games keep theirs alive by themselves.
 	udpIdleTimeout = 5 * time.Minute
@@ -485,26 +486,16 @@ func abort(c net.Conn) {
 	c.Close()
 }
 
-// relayTCP copies both directions until both ended, an error occurs, or one
-// direction has been finished for longer than tcpDrainTimeout.
+// relayTCP copies both directions until both ended, an error occurs, or one direction has finished and the other
+// has carried nothing for tcpDrainTimeout.
 //
 // A flow that breaks (one side reset it or went silent, or the device was paused) is passed on as broken, a reset,
 // to both sides. Closing it the plain way told the client that the server had finished: a download cut half-way
 // then looked complete to programs that take the end of the connection for the end of the file.
 func (g *Gateway) relayTCP(in, out net.Conn, client netip.Addr) {
 	var once sync.Once
-	end := func(broken bool) {
-		once.Do(func() {
-			if broken {
-				abort(in)
-				abort(out)
-				return
-			}
-			in.Close()
-			out.Close()
-		})
-	}
-	closeBoth, breakBoth := func() { end(false) }, func() { end(true) }
+	closeBoth := func() { once.Do(func() { in.Close(); out.Close() }) }
+	breakBoth := func() { once.Do(func() { abort(in); abort(out) }) }
 	defer closeBoth()
 	var active atomic.Int64 // when the flow last carried something (UnixNano), for flowSet.add
 	active.Store(time.Now().UnixNano())
@@ -513,38 +504,54 @@ func (g *Gateway) relayTCP(in, out net.Conn, client netip.Addr) {
 		return // paused while the connection was being made: the cut that came with the pause did not see it yet
 	}
 
-	var (
-		wg     sync.WaitGroup
-		mu     sync.Mutex
-		timers []*time.Timer
-	)
+	var wg sync.WaitGroup
+	done := make(chan struct{}) // closed when both directions have ended
+	defer close(done)
 	half := func(dst, src net.Conn, dir int, client netip.Addr) {
 		defer wg.Done()
 		if err := g.pipe(dst, src, dir, client, &active); err != nil {
 			breakBoth()
 			return
 		}
-		// Clean EOF: pass the FIN on and give the other direction bounded time.
+		// Clean EOF: pass the FIN on. The other direction goes on for as long as it carries something.
 		cw, ok := dst.(interface{ CloseWrite() error })
 		if !ok {
 			closeBoth()
 			return
 		}
 		cw.CloseWrite()
-		mu.Lock()
-		timers = append(timers, time.AfterFunc(tcpDrainTimeout, closeBoth))
-		mu.Unlock()
+		go func() {
+			if quietFor(tcpDrainTimeout, &active, done) {
+				// src still waited for data and must not take what it got for the whole; dst got everything.
+				once.Do(func() { abort(src); dst.Close() })
+			}
+		}()
 	}
 	wg.Add(2)
 	go half(out, in, up, client)
 	go half(in, out, down, client)
 	wg.Wait()
+}
 
-	mu.Lock()
-	for _, t := range timers {
-		t.Stop()
+// quietFor waits until nothing was carried for d, counted from now on, and returns true, or false once done is
+// closed. active is when something was carried last (UnixNano).
+func quietFor(d time.Duration, active *atomic.Int64, done <-chan struct{}) bool {
+	start := time.Now()
+	for {
+		last := time.Unix(0, active.Load())
+		if last.Before(start) {
+			last = start
+		}
+		left := d - time.Since(last)
+		if left <= 0 {
+			return true
+		}
+		select {
+		case <-done:
+			return false
+		case <-time.After(left):
+		}
 	}
-	mu.Unlock()
 }
 
 // pipe copies src to dst in one direction (down or up) for client and returns nil on a clean EOF. A big transfer

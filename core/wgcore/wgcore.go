@@ -220,7 +220,7 @@ func (c *Core) RemovePeer(name string) bool {
 	c.peersChanged()
 	gone, srv := c.goneLocked(before), c.srv
 	c.mu.Unlock()
-	c.forget(gone, srv)
+	c.forget(gone, srv, nil)
 	return true
 }
 
@@ -243,15 +243,25 @@ func (c *Core) goneLocked(before []provision.Peer) []netip.Addr {
 
 // forget drops what was kept under tunnel addresses whose device is gone: its flows, what it was counted, its speed
 // limit and its pause. Addresses are handed out again, lowest first, and the next device must not inherit them.
-// Called without c.mu.
-func (c *Core) forget(addrs []netip.Addr, srv *server.Server) {
+// heir, if any, holds the new addresses of the same device (it paired again): the limit and the pause go over to
+// them, since the user gave them to the device. Called without c.mu.
+func (c *Core) forget(addrs []netip.Addr, srv *server.Server, heir []netip.Addr) {
 	if len(addrs) == 0 {
 		return
 	}
 	c.pol.mu.Lock()
+	limit, paused := c.pol.limits[addrs[0]], c.pol.paused[addrs[0]]
 	for _, a := range addrs {
 		delete(c.pol.limits, a)
 		delete(c.pol.paused, a)
+	}
+	for _, a := range heir {
+		if limit != nil {
+			c.pol.limits[a] = limit
+		}
+		if paused {
+			c.pol.paused[a] = true
+		}
 	}
 	c.pol.mu.Unlock()
 	if srv != nil {
@@ -674,7 +684,7 @@ func (e enroller) Enroll(name string, public wgkey.Key) (pairing.Grant, error) {
 	if err != nil {
 		return pairing.Grant{}, err
 	}
-	e.c.forget(gone, srv)
+	e.c.forget(gone, srv, []netip.Addr{p.IPv4, p.IPv6})
 	// Outside the lock: the app's callback reads the state.
 	e.l.Paired(name)
 	return pairing.Grant{

@@ -274,6 +274,20 @@ func TestReplayMarksNothing(t *testing.T) {
 	}
 }
 
+// Requests made within one step of the clock, or after it was set back, still carry a newer time each: the phone
+// takes none of them for a recording.
+func TestAskTimeAlwaysMovesOn(t *testing.T) {
+	now := time.Now()
+	before := askTime(now)
+	for _, at := range []time.Time{now, now, now.Add(-time.Minute), now.Add(time.Millisecond)} {
+		next := askTime(at)
+		if !next.After(before) {
+			t.Fatalf("%v after %v", next, before)
+		}
+		before = next
+	}
+}
+
 // A phone that shares without a network of its own still tells the releases it offers (and the token for them);
 // an answer with neither a network nor releases is no answer.
 func TestAnswerWithoutANetwork(t *testing.T) {

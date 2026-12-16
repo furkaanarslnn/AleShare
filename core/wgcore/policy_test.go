@@ -3,6 +3,8 @@ package wgcore
 import (
 	"net/netip"
 	"testing"
+
+	"hotspot/core/internal/wgkey"
 )
 
 // The switches decide what is blocked, each at once and on its own.
@@ -115,4 +117,52 @@ func TestRemovedDeviceLeavesNothingOnItsAddress(t *testing.T) {
 	if limited {
 		t.Fatal("the new device has the old device's speed limit")
 	}
+}
+
+// A computer that pairs again under its name keeps the pause and the speed limit the user gave it, on whichever
+// address it gets; once it was removed, the name starts clean.
+func TestPairingAgainKeepsPauseAndLimit(t *testing.T) {
+	c, _ := NewCore("")
+	e := enroller{c: c, l: &fakeListener{paired: make(chan string, 8)}}
+	enroll := func(key wgkey.Key) []netip.Addr {
+		t.Helper()
+		if _, err := e.Enroll("Laptop", key.Public()); err != nil {
+			t.Fatal(err)
+		}
+		return c.addrsOf("Laptop")
+	}
+	check := func(when string, addrs []netip.Addr, held bool) {
+		t.Helper()
+		for _, a := range addrs {
+			limit, _ := c.limitsOf(a)
+			if c.isPaused(a) != held || (limit != nil) != held || (held && limit.Rate() != 250000) {
+				t.Errorf("%s, %v: paused %v, limit %v", when, a, c.isPaused(a), limit)
+			}
+		}
+	}
+
+	c.AddPeer("Tab", "192.168.49.1:51820")
+	key := wgkey.Generate()
+	first := enroll(key)
+	check("new", first, false)
+	c.SetPaused("Laptop", true)
+	c.SetSpeedLimit("Laptop", 2000)
+
+	check("same key", enroll(key), true)
+	again := enroll(wgkey.Generate())
+	if again[0] != first[0] {
+		t.Fatal("the test expects the address to be handed out again")
+	}
+	check("new key", again, true)
+
+	c.RemovePeer("Tab") // its lower address is free now
+	moved := enroll(wgkey.Generate())
+	if moved[0] == first[0] {
+		t.Fatal("the test expects another address")
+	}
+	check("another address", moved, true)
+	check("the address it left", first, false)
+
+	c.RemovePeer("Laptop")
+	check("removed before", enroll(wgkey.Generate()), false)
 }

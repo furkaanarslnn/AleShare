@@ -170,6 +170,22 @@ func stampedChallenge(t time.Time) ([]byte, error) {
 	return c, err
 }
 
+// lastAsk is the time that the newest request of this process carries (UnixNano).
+var lastAsk struct {
+	sync.Mutex
+	stamp int64
+}
+
+// askTime is the time to put in a new request: now, or just after the request before it when the clock has not
+// moved on since (the clock of Windows goes in steps of up to several milliseconds) or was set back. Two requests
+// with the same time would make the phone take the second one for a recording.
+func askTime(now time.Time) time.Time {
+	lastAsk.Lock()
+	defer lastAsk.Unlock()
+	lastAsk.stamp = max(now.UnixNano(), lastAsk.stamp+1)
+	return time.Unix(0, lastAsk.stamp)
+}
+
 // challengeStamp reads the time out of a stamped challenge; ok is false for a random one.
 func challengeStamp(c []byte) (stamp uint64, ok bool) {
 	if len(c) != challengeLen || string(c[:len(stampMark)]) != stampMark {
@@ -406,7 +422,7 @@ func Ask(ctx context.Context, conn net.PacketConn, addr net.Addr, private, phone
 	if err != nil {
 		return Info{}, err
 	}
-	challenge, err := stampedChallenge(time.Now())
+	challenge, err := stampedChallenge(askTime(time.Now()))
 	if err != nil {
 		return Info{}, err
 	}
