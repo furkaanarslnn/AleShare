@@ -1,10 +1,6 @@
 package dev.hotspot.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -22,6 +18,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,17 +79,10 @@ fun Caption(text: String, modifier: Modifier = Modifier) {
   Text(text, modifier = modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/** The dot of a status. It stands still: the one that pulsed kept a tablet's processor busy while the app waited. */
 @Composable
-fun StatusDot(color: Color, pulsing: Boolean = false) {
-  val alpha =
-    if (pulsing) {
-      rememberInfiniteTransition(label = "pulse")
-        .animateFloat(0.35f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "alpha")
-        .value
-    } else {
-      1f
-    }
-  Box(modifier = Modifier.size(8.dp).alpha(alpha).background(color, CircleShape))
+fun StatusDot(color: Color) {
+  Box(modifier = Modifier.size(8.dp).background(color, CircleShape))
 }
 
 /** The main action of a panel. Filled by default; [tonal] for the action that undoes it. */
@@ -182,7 +172,7 @@ fun <T> SegmentedSwitch(options: List<Pair<T, String>>, selected: T, onSelect: (
         Surface(
           onClick = { onSelect(value) },
           enabled = enabled,
-          modifier = Modifier.weight(1f).height(40.dp),
+          modifier = Modifier.weight(1f).heightIn(min = 40.dp),
           shape = MaterialTheme.shapes.small,
           color = if (chosen) scheme.surface else Color.Transparent,
           border = if (chosen) BorderStroke(1.dp, scheme.outlineVariant) else null,
@@ -192,6 +182,8 @@ fun <T> SegmentedSwitch(options: List<Pair<T, String>>, selected: T, onSelect: (
               label,
               style = MaterialTheme.typography.labelLarge,
               color = if (chosen) scheme.onSurface else scheme.onSurfaceVariant,
+              maxLines = 1,
+              softWrap = false,
             )
           }
         }

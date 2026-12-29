@@ -95,6 +95,7 @@ func (r *Resolver) Resolve(ctx context.Context, query []byte) (answer []byte, en
 
 	start := int(r.next.Load())
 	var errs []error
+	failed := false // the DoH servers were asked just now and none answered
 	if !r.fallback.IsValid() || time.Now().UnixNano() >= r.down.Load() {
 		for k := range r.servers {
 			i := (start + k) % len(r.servers)
@@ -109,7 +110,7 @@ func (r *Resolver) Resolve(ctx context.Context, query []byte) (answer []byte, en
 			ans[0], ans[1] = id[0], id[1]
 			return ans, true, nil
 		}
-		r.down.Store(time.Now().Add(retryAfter).UnixNano())
+		failed = true
 	}
 	if r.fallback.IsValid() {
 		// On its own time: the servers that did not answer may have used up the caller's.
@@ -117,6 +118,12 @@ func (r *Resolver) Resolve(ctx context.Context, query []byte) (answer []byte, en
 		ans, err := r.plain(fctx, query)
 		cancel()
 		if err == nil {
+			// Plain DNS gets through where HTTPS does not: this network blocks the servers, so they are left alone
+			// for a while. When the fallback is silent too there is simply no network, which says nothing about
+			// the servers: once it is back, the next query must go encrypted again.
+			if failed {
+				r.down.Store(time.Now().Add(retryAfter).UnixNano())
+			}
 			return ans, false, nil
 		}
 		errs = append(errs, err)

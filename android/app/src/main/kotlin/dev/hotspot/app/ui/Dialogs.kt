@@ -58,15 +58,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import dev.hotspot.app.OnlineUpdate
-import dev.hotspot.app.QuietHours
 import dev.hotspot.app.PairingRequest
 import dev.hotspot.app.WifiCredentials
 import dev.hotspot.app.WifiNetwork
-import dev.hotspot.app.humanBytes
 import dev.hotspot.app.limitLabel
 
 /**
@@ -75,7 +72,7 @@ import dev.hotspot.app.limitLabel
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddDeviceSheet(canScanQr: Boolean, sharing: Boolean, onComputer: () -> Unit, onPhone: () -> Unit, onGuest: () -> Unit, onDismiss: () -> Unit) {
+fun AddDeviceSheet(sharing: Boolean, onComputer: () -> Unit, onPhone: () -> Unit, onGuest: () -> Unit, onDismiss: () -> Unit) {
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -96,16 +93,13 @@ fun AddDeviceSheet(canScanQr: Boolean, sharing: Boolean, onComputer: () -> Unit,
       ChoiceRow(
         icon = AppIcons.Phone,
         title = "Telefon veya tablet",
-        subtitle = if (canScanQr) "Öbür cihaz QR kodu AleShare ya da WireGuard ile tarar." else "Önce paylaşımı başlat.",
-        enabled = canScanQr,
+        subtitle = "Öbür cihaz QR kodu AleShare ya da WireGuard ile tarar.",
         onClick = onPhone,
       )
       ChoiceRow(
         icon = AppIcons.Clock,
         title = "Misafir",
-        subtitle = if (canScanQr) "Bir arkadaşın için süreli ya da sınırlı erişim. Süre ya da veri bitince kendiliğinden silinir."
-        else "Önce paylaşımı başlat.",
-        enabled = canScanQr,
+        subtitle = "Bir arkadaşın için süreli ya da sınırlı erişim. Süre ya da veri bitince kendiliğinden silinir.",
         onClick = onGuest,
       )
     }
@@ -252,8 +246,8 @@ enum class QrKind { Hotspot, Wifi, WireGuard }
 
 /**
  * The QR code of a freshly made device, with its private key inside; it is shown once. For another phone running
- * this app one scan joins the Wi-Fi network and opens the tunnel ([hotspot] is null when the app did not make
- * the network, which the code could not describe); the official WireGuard app takes the plain configuration.
+ * this app one scan joins the Wi-Fi network and opens the tunnel ([hotspot] is null when that code could not
+ * be made); the official WireGuard app takes the plain configuration.
  */
 @Composable
 fun QrDialog(
@@ -396,47 +390,6 @@ fun PairingRequestDialog(request: PairingRequest) {
     confirmButton = { Button(onClick = { request.respond(true) }, shape = MaterialTheme.shapes.medium) { Text("Eşleştir") } },
     dismissButton = { TextButton(onClick = { request.respond(false) }) { Text("Reddet") } },
   )
-}
-
-/**
- * How to take the Quick Settings tile called [name] out of the panel. Android lets no app remove its own tile
- * (switching its service off leaves a dead tile on Samsung phones), so the user does it, in three short steps.
- */
-@Composable
-fun RemoveTileDialog(name: String, onDismiss: () -> Unit) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    shape = MaterialTheme.shapes.large,
-    title = { Text("Panelden kaldır") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(
-          "Android, düğmeyi panelden yalnızca senin kaldırmana izin verir.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Step(1, "Bildirim panelini tamamen aşağı çek.")
-        Step(2, "Kalem (düzenle) simgesine dokun.")
-        Step(3, "$name düğmesini basılı tutup panelin dışına sürükle.")
-      }
-    },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("Tamam") } },
-  )
-}
-
-/** One numbered step of a short instruction. */
-@Composable
-private fun Step(number: Int, text: String) {
-  Row(verticalAlignment = Alignment.CenterVertically) {
-    Box(
-      modifier = Modifier.size(26.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(number.toString(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-    }
-    Spacer(Modifier.width(12.dp))
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-  }
 }
 
 @Composable

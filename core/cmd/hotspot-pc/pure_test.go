@@ -273,3 +273,130 @@ func TestLocationBlocked(t *testing.T) {
 		t.Error("a list of networks taken for a refusal")
 	}
 }
+
+// With Windows' location setting off netsh says nothing about the connected network: the window called a computer
+// that had the phone's internet "waiting for the phone". The other signs of the phone's network count then.
+func TestPhoneIsSeenWithLocationOff(t *testing.T) {
+	const refused = "Network shell commands need location permission to access WLAN information.\r\n" +
+		"start ms-settings:privacy-location\r\nFunction WlanQueryInterface returns error 5:\r\n"
+	const onEv, onHome = "    SSID                   : DIRECT-Ev\r\n", "    SSID                   : Home\r\n"
+	const off = "    State                  : disconnected\r\n"
+	set := settings{Phone: "192.168.49.1", Profile: "DIRECT-Ev"}
+	phone := []netEntry{{"hotspot", "hotspot 2", ""}, {"Wi-Fi", "DIRECT-Ev 2", "192.168.49.1"}}
+	other := []netEntry{{"Wi-Fi", "DIRECT-Evren", "192.168.49.1"}}
+	for _, c := range []struct {
+		what            string
+		out             string
+		gateway, tunnel bool
+		names           []netEntry
+		want, asks      bool
+	}{
+		{"the Wi-Fi's own name", onEv, false, false, nil, true, false},
+		{"another network's name, whatever the rest says", onHome, true, true, phone, false, false},
+		{"no Wi-Fi at all", off, true, true, phone, false, false},
+		{"hidden, the tunnel is open", refused, true, true, nil, true, false},
+		{"hidden, the phone is no gateway", refused, false, true, phone, false, false},
+		{"hidden, before the tunnel opens", refused, true, false, phone, true, true},
+		{"hidden, another phone", refused, true, false, other, false, true},
+	} {
+		asked := false
+		got := atPhone(set, c.out, func() bool { return c.gateway }, c.tunnel, func() []netEntry { asked = true; return c.names })
+		if got != c.want || asked != c.asks {
+			t.Errorf("%s: on the network %v, asked for names %v", c.what, got, asked)
+		}
+	}
+
+	names := func() []netEntry { return phone }
+	if got := connectedSSIDs(refused, names); len(got) != 2 || got[1] != "DIRECT-Ev 2" || !knownNetwork(set, got[1]) {
+		t.Errorf("hidden: %q", got)
+	}
+	if got := connectedSSIDs(onHome, names); len(got) != 1 || got[0] != "Home" {
+		t.Errorf("shown: %q", got)
+	}
+	if got := connectedSSIDs(off, names); len(got) != 0 {
+		t.Errorf("not connected: %q", got)
+	}
+}
+
+// The evening this is for: the user picked another network five times, and each time the automatic joining pulled the
+// computer back within half a minute to two minutes.
+func TestANetworkPickedByHandIsRespected(t *testing.T) {
+	set := settings{Phone: "192.168.49.1", Profile: "DIRECT-Ev", AutoJoin: true}
+	t0 := time.Date(2026, 12, 28, 22, 36, 0, 0, time.UTC)
+	left := wlanDisconnect{Profile: "DIRECT-Ev", Reason: reasonOtherPicked, At: t0}
+
+	var h health
+	if h.staysAway(true, true, t0) {
+		t.Fatal("nobody picked anything: the automatic joining works as ever")
+	}
+	for name, d := range map[string]wlanDisconnect{
+		"the phone stopped sharing": {Profile: "DIRECT-Ev", Reason: 0, At: t0},
+		"Windows moved on":          {Profile: "DIRECT-Ev", Reason: reasonWindowsMovedOn, At: t0},
+		"another network was left":  {Profile: "EvWiFi", Reason: reasonOtherPicked, At: t0},
+		"a similar name":            {Profile: "DIRECT-Evren", Reason: reasonOtherPicked, At: t0},
+		"long ago":                  {Profile: "DIRECT-Ev", Reason: reasonOtherPicked, At: t0.Add(-leaveFresh)},
+	} {
+		if h.noteLeave(d, set, t0) || h.StayAway {
+			t.Errorf("%s: taken for the user picking another network", name)
+			h = health{}
+		}
+	}
+
+	if !h.noteLeave(left, set, t0.Add(time.Second)) || !h.StayAway {
+		t.Fatal("the user picked another network")
+	}
+	// The phone goes on sharing for hours: the computer stays where it is.
+	for m := range 300 {
+		if !h.staysAway(true, true, t0.Add(time.Duration(m)*time.Minute)) {
+			t.Fatalf("pulled back after %d minutes", m)
+		}
+	}
+	// It is kept over a restart of the service, and one leaving counts once.
+	data, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again health
+	if err := json.Unmarshal(data, &again); err != nil || !again.StayAway || !again.LeaveSeen.Equal(t0) {
+		t.Fatalf("lost: %s %v", data, err)
+	}
+	h.backHome() // the user came back by hand
+	if h.staysAway(true, true, t0.Add(time.Minute)) || h.noteLeave(left, set, t0.Add(time.Minute)) {
+		t.Fatal("back on the phone's network it is over, and the old leaving does not count again")
+	}
+	left.At = t0.Add(5 * time.Minute)
+	if !h.noteLeave(left, set, t0.Add(5*time.Minute)) {
+		t.Fatal("the next leaving counts")
+	}
+}
+
+func TestStayingAwayEnds(t *testing.T) {
+	t0 := time.Date(2026, 12, 28, 22, 36, 0, 0, time.UTC)
+	away := func() health { return health{StayAway: true, LeaveSeen: t0} }
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+
+	// The phone's network closes: once it is gone for good the next one it opens is joined again.
+	h := away()
+	if !h.staysAway(false, true, at(0)) || !h.staysAway(false, true, at(goneLong-time.Second)) {
+		t.Fatal("a scan or two may miss a network that is there")
+	}
+	if h.staysAway(false, true, at(goneLong)) || h.StayAway {
+		t.Fatal("the phone's network was closed: sharing starts anew")
+	}
+	// Seen in between: the time counts from the start again.
+	h = away()
+	h.staysAway(false, true, at(0))
+	h.staysAway(true, true, at(time.Minute))
+	if !h.staysAway(false, true, at(goneLong)) {
+		t.Fatal("the network was there a moment ago")
+	}
+	// Joining the picked network takes a few tries, with no network meanwhile.
+	h = away()
+	if !h.staysAway(true, false, at(0)) || !h.staysAway(true, false, at(76*time.Second)) {
+		t.Fatal("pulled back while Windows was still joining the picked network")
+	}
+	// The picked network is out of reach for good and the phone is right here.
+	if h.staysAway(true, false, at(offlineLong)) || h.StayAway {
+		t.Fatal("no Wi-Fi at all: the phone's is better than nothing")
+	}
+}

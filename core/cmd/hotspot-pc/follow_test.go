@@ -173,3 +173,31 @@ func TestMatchPhoneEitherName(t *testing.T) {
 		t.Fatal("phoneSSID")
 	}
 }
+
+// Another phone's network may begin with the same letters: only the very name counts, or that name with the number
+// Windows adds to it.
+func TestNamesThatOnlyBeginAlike(t *testing.T) {
+	for name, want := range map[string]bool{
+		"DIRECT-Ev": true, "DIRECT-Ev 2": true, "DIRECT-Ev  13": true,
+		"DIRECT-Evren": false, "DIRECT-Ev2": false, "DIRECT-Ev x": false, "DIRECT-Ev ": false, "DIRECT-E": false, "": false,
+	} {
+		if got := sameNetwork(name, "DIRECT-Ev"); got != want {
+			t.Errorf("%q: %v", name, got)
+		}
+		if got := knownNetwork(settings{Profile: "DIRECT-Ev"}, name); got != want {
+			t.Errorf("knownNetwork %q: %v", name, got)
+		}
+	}
+	if sameNetwork("DIRECT-Ev", "") || sameNetwork("", "") || sameNetwork(" 2", "") {
+		t.Error("without a name there is no network")
+	}
+	if s, ok := phoneSSID([]string{"DIRECT-Evren"}, "DIRECT-Ev"); ok {
+		t.Errorf("took %q for the phone's network", s)
+	}
+	if s, _ := phoneSSID([]string{"DIRECT-Evren", "DIRECT-Ev"}, "DIRECT-Ev"); s != "DIRECT-Ev" {
+		t.Errorf("picked %q", s)
+	}
+	if c, seen := matchPhone([]netEntry{{Profile: "DIRECT-Evren", Gateway: "192.168.49.1"}}, "192.168.49.1", "DIRECT-Ev"); c || seen {
+		t.Error("another phone's network with the same address was taken for this phone's")
+	}
+}

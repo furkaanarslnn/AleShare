@@ -23,13 +23,8 @@ import android.util.Log
  * phone uses another phone's internet, or Android does not let the service start now) it opens the app.
  */
 class ShareTileService : TileService() {
-  override fun onTileAdded() = setAdded(this, true)
-
-  override fun onTileRemoved() = setAdded(this, false)
-
   override fun onStartListening() {
     listening = this
-    setAdded(this, true) // only a tile in the panel is listened to
     render()
   }
 
@@ -51,7 +46,7 @@ class ShareTileService : TileService() {
       }
       ShareControls.status(this).action == ShareAction.OpenApp -> openApp()
       else -> try {
-        GatewayService.start(this, ownNetwork = ownNetworkPreference(this))
+        GatewayService.start(this)
         // The service starts a moment later: show the answer to the tap at once, the service corrects it.
         show(active = true, brief = "Başlatılıyor")
       } catch (e: Exception) {
@@ -105,22 +100,10 @@ class ShareTileService : TileService() {
      */
     fun update(context: Context) {
       listening?.let { tile -> main.post { tile.render() } }
-      // Also when this app does not know of the tile: one added before it kept count tells it so when it listens.
       runCatching { requestListeningState(context, component(context)) }
     }
 
-    private const val KEY_ADDED = "tile_added"
-
     private fun component(context: Context) = ComponentName(context, ShareTileService::class.java)
-
-    private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-
-    /** Whether the tile is in the Quick Settings panel, as far as the system has told this app. */
-    fun added(context: Context): Boolean = prefs(context).getBoolean(KEY_ADDED, false)
-
-    fun setAdded(context: Context, on: Boolean) {
-      if (added(context) != on) prefs(context).edit().putBoolean(KEY_ADDED, on).apply()
-    }
 
     /**
      * Makes sure the tile's service is on. An earlier build switched it off to take the tile out of the panel; Samsung

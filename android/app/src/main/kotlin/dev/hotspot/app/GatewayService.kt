@@ -33,7 +33,15 @@ class GatewayService : Service() {
   private var credentials: WifiCredentials? = null
   private var watcher: BroadcastReceiver? = null
   private val handler = Handler(Looper.getMainLooper())
+
+  /** The app's Wi-Fi network went and is being brought back: tries so far, and when the next one may start. */
   private var reopenAttempts = 0
+  private var reopenAt = 0L
+  private var reopening = false
+  private val reopenLater = Runnable { credentials?.let { checkGroup(it) } }
+
+  /** What the last try to bring the network back failed with, as the screen shows it; null while it is there. */
+  private var groupError: String? = null
 
   /**
    * Counts the times sharing was started or ended in this service. Opening the Wi-Fi network takes seconds and
@@ -62,7 +70,7 @@ class GatewayService : Service() {
         stopSelf(startId) // this stop only: a start that was asked for after it goes on
         return START_NOT_STICKY
       }
-      ACTION_CHANGE_WIFI, ACTION_SWITCH_NOW, ACTION_CANCEL_CHANGE, ACTION_CHANGE_BAND -> {
+      ACTION_CHANGE_WIFI, ACTION_SWITCH_NOW, ACTION_CANCEL_CHANGE -> {
         if (!GatewayState.state.value.running) {
           WifiNetwork.clearNext(this)
           if (!opening) stopSelf(startId)
@@ -71,7 +79,6 @@ class GatewayService : Service() {
         when (intent.action) {
           ACTION_CHANGE_WIFI -> beginWifiChange()
           ACTION_SWITCH_NOW -> switchWifi()
-          ACTION_CHANGE_BAND -> changeBand()
           else -> cancelWifiChange()
         }
         return START_STICKY
@@ -98,8 +105,7 @@ class GatewayService : Service() {
     // No intent: Android brings the service back after it had to end the app's process. Share as before; the
     // computers and phones that use it then come back by themselves. The widget's tap shares the same way.
     val port = intent?.getIntExtra(EXTRA_PORT, DEFAULT_PORT) ?: DEFAULT_PORT
-    val ownNetwork = if (intent?.hasExtra(EXTRA_OWN_NETWORK) == true) intent.getBooleanExtra(EXTRA_OWN_NETWORK, false) else ownNetworkPreference(this)
-    if (!startGateway(port, ownNetwork)) {
+    if (!startGateway(port)) {
       stopSelf(startId)
       return START_NOT_STICKY
     }
@@ -107,7 +113,7 @@ class GatewayService : Service() {
   }
 
   /** Returns false when Android does not let the service run in the foreground now. */
-  private fun startGateway(port: Int, ownNetwork: Boolean): Boolean {
+  private fun startGateway(port: Int): Boolean {
     val source = if (GatewayState.state.value.running || opening) GatewayState.state.value.source else sourcePreference(this)
     // Must come first: Android gives a few seconds to show the notification.
     try {
@@ -136,10 +142,6 @@ class GatewayService : Service() {
     // A change that was under way when sharing ended (or the app was killed) is dropped; devices that learned it
     // keep looking for both networks and forget the new one when the phone no longer tells it.
     WifiNetwork.clearNext(this)
-    if (!ownNetwork) {
-      begin(port, null, source)
-      return true
-    }
     val wifi = WifiNetwork.credentials(this)
     credentials = wifi
     val g = WifiDirectGroup(this)
@@ -155,7 +157,7 @@ class GatewayService : Service() {
       if (error != null) {
         fail(error)
       } else {
-        begin(port, wifi.ssid, source)
+        begin(port, wifi, source)
         showBand(g)
       }
     }
@@ -166,29 +168,8 @@ class GatewayService : Service() {
     g.frequency { mhz -> GatewayState.update { it.copy(band = bandLabel(mhz)) } }
   }
 
-  /** The user picked the other band: the network closes and opens again on it, with the same name and password. */
-  private fun changeBand() {
-    val wifi = credentials
-    val g = group
-    // During a change of name or password the new network opens on the band now chosen anyway (WifiDirectGroup.open
-    // reads it); a second replacement at the same time would trip over the first.
-    if (wifi == null || g == null || switching || GatewayState.state.value.wifiChange != null) return
-    switching = true
-    val mine = session
-    g.replace(wifi, wifi) { error ->
-      if (mine != session) {
-        if (error == null) g.remove(wifi)
-        return@replace
-      }
-      switching = false
-      reopenAttempts = 0
-      if (error != null) GatewayState.update { it.copy(error = "Wi-Fi ağı yeni bantta açılamadı. ($error)") }
-      showBand(g)
-    }
-  }
-
-  /** The network is there (or not needed): bring the core up. */
-  private fun begin(port: Int, network: String?, source: Source) {
+  /** The network is there: bring the core up. */
+  private fun begin(port: Int, wifi: WifiCredentials, source: Source) {
     val net = UpstreamNetwork(this, source).also { it.start() }
     upstream = net
     try {
@@ -218,7 +199,7 @@ class GatewayService : Service() {
       DataUsage.started()
       core.start(port.toLong(), UpstreamProtector(net))
       // Paired devices may ask for the network's name and password: that is how they follow a change.
-      credentials?.let { core.setWifi(it.ssid, it.passphrase, "", "") } ?: core.setWifi("", "", "", "")
+      core.setWifi(wifi.ssid, wifi.passphrase, "", "")
       // Held for as long as the gateway runs; narrowing this to "clients are active" needs measurements first.
       wakeLock = getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hotspot:gateway")
@@ -227,12 +208,10 @@ class GatewayService : Service() {
           acquire()
         }
       sharedSince = System.currentTimeMillis()
-      GatewayState.update { it.copy(running = true, starting = false, port = port, network = network, since = sharedSince) }
+      GatewayState.update { it.copy(running = true, starting = false, port = port, network = wifi.ssid, since = sharedSince) }
       setSharingOn(this, true)
-      if (network != null) {
-        watchGroup()
-        watchWifi()
-      }
+      watchGroup()
+      watchWifi()
       ShareControls.refresh(this, 0)
       handler.post(notifier)
     } catch (e: Exception) {
@@ -249,7 +228,7 @@ class GatewayService : Service() {
 
   /**
    * Some phones close a Wi-Fi Direct group when nobody has been in it for a while.
-   * If ours disappears while sharing, open it again (a few times, then give up).
+   * If ours disappears while sharing, open it again (see [checkGroup]).
    */
   private fun watchGroup() {
     val receiver = object : BroadcastReceiver() {
@@ -262,7 +241,7 @@ class GatewayService : Service() {
         // A device joined or left the network: say so now, not at the next look.
         groupClients = g?.takeIf { it.networkName == credentials?.ssid }?.clientList?.size
         refreshNotification()
-        handler.postDelayed({ credentials?.takeIf { !switching }?.let { checkGroup(it) } }, 2000)
+        handler.postDelayed({ credentials?.takeIf { !switching }?.let { checkGroup(it) } }, GROUP_LOOK_MILLIS)
       }
     }
     watcher = receiver
@@ -310,25 +289,54 @@ class GatewayService : Service() {
     stopSelf()
   }
 
+  /**
+   * Opens the network again when it is gone, and goes on trying for as long as sharing runs, at growing intervals
+   * (see [reopenDelay]): the system tells of a lost network once, not again after a try that failed, and sharing
+   * without its network helps nobody. Meanwhile the screen and the notification say so.
+   */
   private fun checkGroup(wifi: WifiCredentials) {
     val g = group ?: return
-    if (!GatewayState.state.value.running || switching || wifi != credentials) return
+    if (!GatewayState.state.value.running || switching || reopening || wifi != credentials) return
     val mine = session
     g.isOpen(wifi) { open ->
-      if (mine != session) return@isOpen
-      if (open) {
-        reopenAttempts = 0
-      } else if (reopenAttempts < MAX_REOPEN) {
-        reopenAttempts++
-        g.create(wifi) { error ->
-          if (mine != session) {
-            if (error == null) g.remove(wifi)
-          } else if (error != null) {
-            GatewayState.update { it.copy(error = error) }
-          }
+      if (mine != session || switching || reopening || wifi != credentials) return@isOpen
+      if (open) return@isOpen groupBack()
+      handler.removeCallbacks(reopenLater)
+      val now = SystemClock.elapsedRealtime()
+      if (now < reopenAt) {
+        handler.postDelayed(reopenLater, reopenAt - now)
+        return@isOpen
+      }
+      reopenAt = now + reopenDelay(++reopenAttempts)
+      reopening = true
+      g.create(wifi) { error ->
+        if (mine != session) {
+          if (error == null) g.remove(wifi)
+          return@create
+        }
+        reopening = false
+        if (error == null) {
+          // Looked at once more in a moment, as the watcher does: only a network that stays ends the tries.
+          handler.postDelayed(reopenLater, GROUP_LOOK_MILLIS)
+          showBand(g)
+        } else {
+          val text = "Wi-Fi ağı kapandı, yeniden açılmaya çalışılıyor. ($error)"
+          groupError = text
+          GatewayState.update { it.copy(error = text) }
+          handler.postDelayed(reopenLater, (reopenAt - SystemClock.elapsedRealtime()).coerceAtLeast(GROUP_LOOK_MILLIS))
         }
       }
     }
+  }
+
+  /** The network is there: no more tries, and the screen's message about it goes (but no other message). */
+  private fun groupBack() {
+    handler.removeCallbacks(reopenLater)
+    reopenAttempts = 0
+    reopenAt = 0L
+    val told = groupError ?: return
+    groupError = null
+    GatewayState.update { if (it.error == told) it.copy(error = null) else it }
   }
 
   /**
@@ -377,8 +385,8 @@ class GatewayService : Service() {
   private fun switchWifi() {
     handler.removeCallbacks(changeWatcher)
     handler.removeCallbacks(switchLater)
-    if (switching) {
-      // The band is being changed right now: the change waits for it.
+    if (switching || reopening) {
+      // The network is being replaced or brought back right now: the change waits for it.
       handler.postDelayed(switchLater, 1000)
       return
     }
@@ -402,7 +410,7 @@ class GatewayService : Service() {
       }
       switching = false
       if (error == null) {
-        reopenAttempts = 0
+        groupBack()
         showBand(g)
         return@replace
       }
@@ -452,7 +460,8 @@ class GatewayService : Service() {
     credentials?.let { group?.remove(it) }
     group = null
     credentials = null
-    reopenAttempts = 0
+    reopening = false
+    groupBack() // nothing tries to open the network any more, so nothing says so either
     wakeLock?.takeIf { it.isHeld }?.release()
     wakeLock = null
     GatewayState.update { it.copy(running = false, starting = false, online = false, captive = false, clash = false, network = null, wifiChange = null, band = null, since = 0) }
@@ -514,7 +523,7 @@ class GatewayService : Service() {
     val active = core.activePeers(ACTIVE_SECONDS).lines().count { it.isNotBlank() }
     val connected = groupClients?.let { minOf(active, it) } ?: active
     val now = SystemClock.elapsedRealtime()
-    if (connected > 0) lastBusyAt = now
+    if (inUse(active, groupClients)) lastBusyAt = now
     if (connected != toldConnected) {
       toldConnected = connected
       ShareControls.refresh(this, connected)
@@ -528,11 +537,14 @@ class GatewayService : Service() {
     val up = perSecond(stats.bytesUp, lastBytes?.second, now - lastBytesAt)
     lastBytes = stats.bytesDown to stats.bytesUp
     lastBytesAt = now
-    show(shareNote(connected, down, up, DataUsage.today(this).total, stats.bytesUp + stats.bytesDown))
+    show(
+      if (groupError != null) LiveNote("Wi-Fi ağı kapandı", "Cihazlar bağlanamıyor. Ağ yeniden açılmaya çalışılıyor.")
+      else shareNote(connected, down, up, DataUsage.today(this).total, stats.bytesUp + stats.bytesDown)
+    )
     endGuests(core)
     val devices = core.peerNames().lines().filter { it.isNotBlank() }
     for (name in Controls.enforceLimits(this, core, devices, DataUsage.today(this).devices)) {
-      if (sharesMobileData()) alertDeviceLimit(name)
+      alertDeviceLimit(name)
     }
     if (!guard(core)) return
     if (now - planAt >= PLAN_EVERY_MILLIS) {
@@ -561,7 +573,7 @@ class GatewayService : Service() {
     }
   }
 
-  /** When a device last used the internet here (elapsed time), for stopping when nobody is connected. */
+  /** When a device was last connected here (elapsed time; see [inUse]), for stopping when nobody is. */
   private var lastBusyAt = 0L
 
   /** The plan as last read (off the main thread), told to paired computers. */
@@ -779,9 +791,7 @@ class GatewayService : Service() {
     private const val ACTION_CHANGE_WIFI = "dev.hotspot.app.CHANGE_WIFI"
     private const val ACTION_SWITCH_NOW = "dev.hotspot.app.SWITCH_WIFI_NOW"
     private const val ACTION_CANCEL_CHANGE = "dev.hotspot.app.CANCEL_WIFI_CHANGE"
-    private const val ACTION_CHANGE_BAND = "dev.hotspot.app.CHANGE_BAND"
     private const val EXTRA_PORT = "port"
-    private const val EXTRA_OWN_NETWORK = "own_network"
     private const val CHANNEL_ID = "gateway"
     private const val NOTIFICATION_ID = 1
     private const val USAGE_CHANNEL_ID = "usage"
@@ -796,7 +806,8 @@ class GatewayService : Service() {
     private const val PLAN_EVERY_MILLIS = 60_000L
     private const val DEVICE_LIMIT_NOTIFICATION_BASE = 100
     const val WIFI_OFF_MESSAGE = "Wi-Fi kapatıldığı için paylaşım durdu. Wi-Fi'yi açıp yeniden başlat."
-    private const val MAX_REOPEN = 3
+    /** How long after a change of the Wi-Fi Direct network it is looked at: the system is still busy with it. */
+    private const val GROUP_LOOK_MILLIS = 2_000L
 
     /** The longest the old network stays after a change: a computer asks once a minute. */
     private const val CHANGE_WAIT_MILLIS = 90_000L
@@ -809,12 +820,9 @@ class GatewayService : Service() {
      */
     private const val ACTIVE_SECONDS = 75L
 
-    /** [ownNetwork]: create the Wi-Fi network (Wi-Fi Direct) too, instead of relying on one opened by hand. */
-    fun start(context: Context, port: Int = DEFAULT_PORT, ownNetwork: Boolean = false) {
-      ContextCompat.startForegroundService(
-        context,
-        Intent(context, GatewayService::class.java).putExtra(EXTRA_PORT, port).putExtra(EXTRA_OWN_NETWORK, ownNetwork),
-      )
+    /** Opens the app's Wi-Fi network (Wi-Fi Direct) and shares on it. */
+    fun start(context: Context, port: Int = DEFAULT_PORT) {
+      ContextCompat.startForegroundService(context, Intent(context, GatewayService::class.java).putExtra(EXTRA_PORT, port))
     }
 
     fun stop(context: Context) {
@@ -859,14 +867,6 @@ class GatewayService : Service() {
     fun cancelWifiChange(context: Context) {
       context.startService(Intent(context, GatewayService::class.java).setAction(ACTION_CANCEL_CHANGE))
     }
-
-    /** Moves a running network to the band now chosen (Controls.band5); a stopped one opens on it next time. */
-    fun changeBand(context: Context) {
-      val s = GatewayState.state.value
-      if (s.running && s.network != null) {
-        runCatching { context.startService(Intent(context, GatewayService::class.java).setAction(ACTION_CHANGE_BAND)) }
-      }
-    }
   }
 }
 
@@ -878,6 +878,22 @@ class GatewayService : Service() {
 internal fun sharingFresh(seen: Long, now: Long): Boolean = seen == 0L || now - seen in 0..SHARING_FRESH_MILLIS
 
 private const val SHARING_FRESH_MILLIS = 10 * 60_000L
+
+/** How long after try number [attempt] (from 1) to bring the app's Wi-Fi network back the next one may start. */
+internal fun reopenDelay(attempt: Int): Long = when (attempt) {
+  1 -> 5_000L
+  2 -> 15_000L
+  3 -> 30_000L
+  else -> 60_000L
+}
+
+/**
+ * Whether somebody is connected, for "Kimse bağlı değilken kapat": a device in the app's Wi-Fi network
+ * ([groupClients], null when the system has not said) is, however quiet it is. A sleeping tablet and a phone with
+ * the official WireGuard app send nothing for a long time, and would find the network gone. [active] counts the
+ * devices whose tunnel carried something a moment ago.
+ */
+internal fun inUse(active: Int, groupClients: Int?): Boolean = (groupClients ?: active) > 0
 
 internal fun wifiGoingOff(state: Int): Boolean =
   state == WifiManager.WIFI_STATE_DISABLING || state == WifiManager.WIFI_STATE_DISABLED
@@ -910,11 +926,3 @@ fun splitPreference(context: Context): Boolean =
 
 fun setSplitPreference(context: Context, on: Boolean) =
   context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("split_tls", on).apply()
-
-/**
- * Whether the app opens its own Wi-Fi network when sharing: always, since 1.2.7. The switch that let the user open a
- * network by hand (the system's hotspot) instead is gone from the settings, and with it any way back: a phone that
- * had it off opens its own network again. The rest of the app still follows this, should the choice come back.
- */
-@Suppress("UNUSED_PARAMETER")
-fun ownNetworkPreference(context: Context): Boolean = true

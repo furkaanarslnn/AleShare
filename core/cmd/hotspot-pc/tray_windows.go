@@ -293,7 +293,11 @@ func (t *tray) menu(hwnd windows.HWND) {
 		openWindow()
 	case menuJoin:
 		if set, err := loadSettings(); err == nil && set.Profile != "" {
-			go func() { _ = run("netsh.exe", "wlan", "connect", "name="+set.Profile, "ssid="+set.Profile) }()
+			go func() {
+				if _, hint := joinNow(set); hint != "" {
+					t.notify("Bağlanılamadı", hint, true)
+				}
+			}()
 		}
 	case menuCheck:
 		t.checkNow()

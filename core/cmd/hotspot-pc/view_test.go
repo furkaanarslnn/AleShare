@@ -40,6 +40,9 @@ func TestDescribe(t *testing.T) {
 		{"phone silent", set, true, serviceStopped, health{DeadEnds: 2}, "warn", "Yanıt yok"},
 		{"away, switches by itself", set, false, serviceStopped, health{}, "idle", "Beklemede"},
 		{"no tunnel service", set, false, serviceMissing, health{}, "warn", "Eksik"},
+		{"forgotten by Windows", set, false, serviceStopped, health{NoProfile: true, StayAway: true}, "warn", "Ağ kayıtlı değil"},
+		{"another network picked", set, false, serviceStopped, health{StayAway: true}, "idle", "Beklemede"},
+		{"back on the phone's", set, true, serviceRunning, health{NoProfile: true, StayAway: true}, "ok", "Bağlı"},
 	}
 	for _, c := range cases {
 		v := describe(c.set, c.onNetwork, c.tunnel, c.h)
@@ -51,5 +54,11 @@ func TestDescribe(t *testing.T) {
 	auto := describe(set, false, serviceStopped, health{})
 	if manual.Body == auto.Body || !strings.Contains(manual.Body, "DIRECT-HS-K7PM") {
 		t.Errorf("waiting texts: %q / %q", manual.Body, auto.Body)
+	}
+	if picked := describe(set, false, serviceStopped, health{StayAway: true}); picked.Headline == auto.Headline {
+		t.Error("the window does not say that it stays on the network the user picked")
+	}
+	if v := describe(settings{Profile: "DIRECT-HS-K7PM"}, false, serviceStopped, health{NoProfile: true, StayAway: true}); v != manual {
+		t.Errorf("without the automatic joining neither matters: %+v", v)
 	}
 }

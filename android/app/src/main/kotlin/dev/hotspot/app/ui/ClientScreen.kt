@@ -81,10 +81,10 @@ fun ClientPanels(
 
 /** The status of a connection or of sharing in a pill: a dot and a word, in [color]. */
 @Composable
-fun StatusPill(text: String, color: Color, pulsing: Boolean = false) {
+fun StatusPill(text: String, color: Color) {
   Surface(shape = CircleShape, color = color.copy(alpha = 0.14f)) {
     Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-      StatusDot(color, pulsing = pulsing)
+      StatusDot(color)
       Text(text, style = MaterialTheme.typography.labelLarge, color = color)
     }
   }
@@ -160,7 +160,6 @@ private fun ConnectPanel(saved: Join, state: ClientUiState, sharing: Boolean, ac
         ClientPhase.Unreachable -> "Yanıt yok"
       },
       accent,
-      pulsing = state.phase == ClientPhase.Searching || state.phase == ClientPhase.Connecting,
     )
     Spacer(Modifier.height(14.dp))
     Text(

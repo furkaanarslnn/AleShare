@@ -72,6 +72,7 @@ class ClientService : VpnService() {
   /** When [watch] last looked, and when the device last woke from sleep (elapsed time, sleep included). */
   private var lastWatchAt = 0L
   private var wokeAt = 0L
+  private var handshake = HandshakeClock()
 
   // Asking the phone about its Wi-Fi network blocks for up to a few seconds, so it runs off the main thread.
   private val asker = Executors.newSingleThreadExecutor()
@@ -550,6 +551,7 @@ class ClientService : VpnService() {
     lastRxAt = now
     txAtRx = 0
     lastWatchAt = 0L
+    handshake = HandshakeClock()
     wokeAt = 0L
     rekeyedAt = 0L
     handler.postDelayed(watcher, WATCH_MILLIS)
@@ -561,7 +563,7 @@ class ClientService : VpnService() {
     val now = SystemClock.elapsedRealtime()
     val rx = t.rxBytes()
     val tx = t.txBytes()
-    val age = t.handshakeAge()
+    val age = handshake.age(t.lastHandshake(), now, lastWatchAt)
     if (lastWatchAt != 0L && now - lastWatchAt > SLEPT_MILLIS) {
       // The device slept in between: nothing ran, nothing was sent, the tunnel did not renew its keys. Time spent
       // asleep says nothing about the phone, yet the rules below counted it: a tablet that slept a few minutes took
@@ -577,7 +579,7 @@ class ClientService : VpnService() {
     lastWatchAt = now
     // WireGuard times its keys with a clock that stops while the device sleeps: after a sleep it still uses keys the
     // phone has thrown away, and only renews them once data goes unanswered. An idle tunnel then fell silent and was
-    // closed. Once the handshake is getting old (by the wall clock, sleep included) the tunnel is told to shake
+    // closed. Once the handshake is getting old (sleep included) the tunnel is told to shake
     // hands now; a phone that is there answers within a second.
     if (age > REKEY_AFTER_SECONDS && now - rekeyedAt > REKEY_EVERY_MILLIS) {
       rekeyedAt = now
@@ -879,6 +881,30 @@ internal fun searchTimeout(first: Boolean, patientLeft: Int): Long =
   if (first || patientLeft > 0) ClientService.FIRST_SEARCH_TIMEOUT_MILLIS else ClientService.SEARCH_TIMEOUT_MILLIS
 
 /**
+ * How old the last handshake with the phone is, measured by the time since the device started (sleep included)
+ * instead of the wall clock. That one jumps when the device corrects its time, which many do the moment they are
+ * online: the handshake then looked hours old, or not made yet, and a working tunnel was closed.
+ */
+internal class HandshakeClock {
+  private var stamp = 0L
+  private var since = 0L
+
+  /**
+   * The age in seconds at [now], or -1 before the first handshake. [stamp] only tells one handshake from the next (0:
+   * none yet). A new one was made at some moment since the look before this one, at [lookedAt] (0: this is the first
+   * look), and counts from there: after a sleep that is the careful answer, so that the keys are renewed at once.
+   */
+  fun age(stamp: Long, now: Long, lookedAt: Long): Long {
+    if (stamp == 0L) return -1
+    if (stamp != this.stamp) {
+      this.stamp = stamp
+      since = if (lookedAt == 0L) now else lookedAt
+    }
+    return (now - since) / 1000
+  }
+}
+
+/**
  * Whether the phone counts as gone, from what the tunnel shows at [now] (elapsed time): [handshakeAge] in seconds
  * (-1 before the first), when the tunnel was opened, when the device last woke from sleep, how much went out
  * since something last came in and when that was.
@@ -886,7 +912,7 @@ internal fun searchTimeout(first: Boolean, patientLeft: Int): Long =
 internal fun phoneSilent(handshakeAge: Long, now: Long, openedAt: Long, wokeAt: Long, unanswered: Long, lastRxAt: Long): Boolean =
   when {
     handshakeAge < 0 -> now - openedAt > ClientService.CONNECT_TIMEOUT_MILLIS
-    // The handshake's age is wall-clock time, sleep included: after waking the tunnel first gets the time to shake
+    // The handshake's age includes sleep: after waking the tunnel first gets the time to shake
     // hands again.
     handshakeAge > ClientService.STALE_HANDSHAKE_SECONDS -> now - wokeAt > ClientService.WAKE_GRACE_MILLIS
     else -> unanswered > ClientService.UNANSWERED_BYTES && now - lastRxAt > ClientService.UNANSWERED_MILLIS

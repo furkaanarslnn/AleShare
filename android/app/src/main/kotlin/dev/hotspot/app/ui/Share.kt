@@ -99,7 +99,6 @@ fun SharePanel(
           else -> "Kapalı"
         },
         accent,
-        pulsing = state.starting || (state.running && !state.online),
       )
       Spacer(Modifier.weight(1f))
       if (state.running && state.since > 0) {

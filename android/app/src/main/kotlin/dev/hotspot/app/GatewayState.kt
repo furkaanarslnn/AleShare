@@ -18,7 +18,7 @@ data class GatewayUiState(
   /** The phone's Wi-Fi is another phone's Wi-Fi Direct network, with the same addresses as the app's own. */
   val clash: Boolean = false,
   val port: Int = GatewayService.DEFAULT_PORT,
-  /** Name of the Wi-Fi network the app created, if it did. */
+  /** Name of the app's Wi-Fi network; null while sharing is off. */
   val network: String? = null,
   /** A change of the network's name or password that waits for the connected devices to learn it. */
   val wifiChange: WifiChange? = null,

@@ -168,6 +168,10 @@ class LogicTest {
     assertEquals(Controls.Pause.Quiet, pauseOf(null, night, null, now))
     assertEquals("tonight's quiet hours were lifted", Controls.Pause.None, pauseOf(null, night, "2026-11-02", now))
     assertEquals("yesterday's lifting does not count tonight", Controls.Pause.Quiet, pauseOf(null, night, "2026-11-01", now))
+    // While the phone shares its Wi-Fi, a used-up limit of mobile data holds nobody back; the rest still does.
+    assertEquals("the limit over Wi-Fi", Controls.Pause.None, pauseOf("2026-11-02", null, null, now, limits = false))
+    assertEquals("quiet hours over Wi-Fi", Controls.Pause.Quiet, pauseOf("2026-11-02", night, null, now, limits = false))
+    assertEquals("by hand over Wi-Fi", Controls.Pause.Manual, pauseOf("manual", null, null, now, limits = false))
   }
 
   @Test
@@ -355,9 +359,7 @@ class LogicTest {
   // at the address the phone happens to have on the Wi-Fi at home.
   @Test
   fun aDeviceIsGivenTheAddressOfTheNetworkItWillJoin() {
-    assertEquals("192.168.49.1:51820", dev.hotspot.app.ui.deviceEndpoint(ownNetwork = true, pickedIp = "192.168.1.23", port = 51820))
-    assertEquals("192.168.49.1:51820", dev.hotspot.app.ui.deviceEndpoint(ownNetwork = true, pickedIp = null, port = 51820))
-    assertEquals("192.168.43.1:51820", dev.hotspot.app.ui.deviceEndpoint(ownNetwork = false, pickedIp = "192.168.43.1", port = 51820))
+    assertEquals("192.168.49.1:51820", dev.hotspot.app.ui.deviceEndpoint(port = 51820))
   }
 
   // A pause for a daily limit (or the pass the user gave past it) goes when the limit changes; a pause by hand stays.
@@ -380,6 +382,35 @@ class LogicTest {
     assertFalse("a fresh handshake, nothing unanswered", phoneSilent(30, now, 0, 0, 0, now - 600_000))
     assertTrue("much sent, nothing back for long", phoneSilent(30, now, 0, 0, 64 * 1024, now - 30_000))
     assertFalse("no first handshake yet, opened a moment ago", phoneSilent(-1, now, now - 5_000, 0, 0, now))
+  }
+
+  // The handshake's own time is wall-clock time; a device that corrects its clock must not lose its tunnel. The age is
+  // counted from when the handshake was seen, so the stamp may be from any year.
+  @Test
+  fun theHandshakesAgeDoesNotFollowTheClock() {
+    val clock = HandshakeClock()
+    assertEquals("none yet", -1L, clock.age(0, 1_000_000, 0))
+    assertEquals("seen at the first look", 0L, clock.age(5, 1_000_000, 0))
+    assertEquals(120L, clock.age(5, 1_120_000, 1_118_000))
+    assertEquals("a newer one, made since the last look", 2L, clock.age(6, 1_122_000, 1_120_000))
+    assertEquals("one with an earlier time: the clock was set back in between", 2L, clock.age(3, 1_242_000, 1_240_000))
+    assertEquals("made before a sleep of ten minutes, seen after it", 600L, clock.age(9, 1_842_000, 1_242_000))
+  }
+
+  @Test
+  fun aLostNetworkIsTriedAgainAtGrowingIntervals() {
+    val delays = (1..10).map(::reopenDelay)
+    assertEquals(delays.sorted(), delays)
+    assertTrue("never in a rush", delays.first() >= 5_000)
+    assertEquals("never given up, once a minute", 60_000L, delays.last())
+  }
+
+  @Test
+  fun aQuietDeviceInTheNetworkIsConnected() {
+    assertTrue("a sleeping tablet", inUse(active = 0, groupClients = 1))
+    assertFalse("it left; its tunnel was busy a moment ago", inUse(active = 1, groupClients = 0))
+    assertTrue("the system has not said who is there", inUse(active = 1, groupClients = null))
+    assertFalse(inUse(active = 0, groupClients = null))
   }
 
   // A phone without Google Play services reads QR codes from a photo: a computer's pairing code, drawn small in a

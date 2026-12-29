@@ -61,9 +61,18 @@ func describe(set settings, onNetwork bool, tunnel string, h health) connView {
 		return connView{"warn", "Yanıt yok", "Telefon yanıt vermiyor", "Telefonun Wi-Fi ağı görünüyor ama paylaşım yanıt vermiyor. Telefonda paylaşımın açık olduğuna bak; bilgisayar birazdan yeniden dener."}
 	case onNetwork:
 		return connView{"warn", "Bağlanıyor", "Telefona bağlanıyor", "İnternet birkaç saniye içinde gelir."}
+	case set.AutoJoin && h.NoProfile:
+		return connView{"warn", "Ağ kayıtlı değil", "Windows telefonun ağını unutmuş", forgottenHint(set.Profile) + " Sonra yine kendiliğinden bağlanır."}
+	case set.AutoJoin && h.StayAway:
+		return connView{"idle", "Beklemede", "Başka bir ağ seçtin", "Bu bilgisayar seçtiğin ağda kalır. Telefona dönmek için aşağıdaki düğmeye tıkla; paylaşım kapanıp yeniden açılınca da kendiliğinden bağlanır."}
 	case set.AutoJoin:
 		return connView{"idle", "Beklemede", "Telefon bekleniyor", "Telefonda paylaşımı başlatınca bu bilgisayar kendiliğinden bağlanır (" + set.Profile + ")."}
 	default:
 		return connView{"idle", "Beklemede", "Telefon bekleniyor", "Wi-Fi listesinden " + set.Profile + " ağına bağlanınca internet kendiliğinden gelir."}
 	}
+}
+
+// forgottenHint says what to do when Windows has no profile for the phone's network.
+func forgottenHint(network string) string {
+	return "Windows'un Wi-Fi listesinden " + network + " ağına bir kez bağlan; parolası telefonda, Wi-Fi ağı kartında."
 }

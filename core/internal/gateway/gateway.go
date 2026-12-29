@@ -95,6 +95,19 @@ var (
 	udpBufPool = sync.Pool{New: func() any { b := make([]byte, udpBufSize); return &b }}
 
 	limitedBroadcast = netip.AddrFrom4([4]byte{255, 255, 255, 255})
+
+	// innerNets are networks of an operator or a site that netip's IsPrivate does not count as private: the
+	// operator's own side of its address translation (RFC 6598; the phone's mobile address is often one of them) and
+	// the local kind of NAT64 (RFC 8215).
+	innerNets = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("64:ff9b:1::/48")}
+	// noNets lead nowhere on the internet: "this network", protocol assignments (a phone on an IPv6-only operator
+	// has 192.0.0.4 itself), benchmarking and the reserved block.
+	noNets = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
+	}
+	// nat64 is the prefix under which an IPv6-only network reaches IPv4 addresses (RFC 6052).
+	nat64 = netip.MustParsePrefix("64:ff9b::/96")
 )
 
 // Dialer opens the outgoing side of a flow.
@@ -351,7 +364,23 @@ func (g *Gateway) resolve(dst netip.AddrPort) (netip.AddrPort, bool) {
 	return dst, g.allowed(dst.Addr())
 }
 
+// allowed tells whether clients may reach a: the internet yes, the phone itself and the networks around it no. IPv6
+// addresses that carry an IPv4 address for a translator (NAT64) are judged by the address they carry.
 func (g *Gateway) allowed(a netip.Addr) bool {
+	if nat64.Contains(a) {
+		b := a.As16()
+		a = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	for _, p := range innerNets {
+		if p.Contains(a) {
+			return g.opts.AllowLAN
+		}
+	}
+	for _, p := range noNets {
+		if p.Contains(a) {
+			return false
+		}
+	}
 	switch {
 	case a.IsUnspecified(), a.IsMulticast(), a.IsLinkLocalUnicast(), a == limitedBroadcast:
 		return false

@@ -203,10 +203,8 @@ func (g *window) collect() windowState {
 	}
 	s.Installed = true
 	s.InstalledVersion, s.Network, s.Next, s.AutoJoin = set.Version, set.Profile, set.Next, set.AutoJoin
-	for _, ssid := range currentSSIDs() {
-		s.OnNetwork = s.OnNetwork || knownNetwork(set, ssid)
-	}
 	s.Tunnel = serviceState()
+	s.OnNetwork = onPhone(set, s.Tunnel == serviceRunning)
 	if rel := loadReleases(); rel.PhoneApp > 0 {
 		s.PhoneApp, s.PhoneAppName = rel.PhoneApp, rel.PhoneAppName
 		if s.PhoneAppName == "" {
@@ -478,7 +476,9 @@ func (g *window) connect() error {
 		return err
 	}
 	go func() {
-		_ = run("netsh.exe", "wlan", "connect", "name="+set.Profile, "ssid="+set.Profile)
+		if joined, hint := joinNow(set); joined || hint != "" {
+			g.emit(event{Type: "action", Action: "connect", Error: hint})
+		}
 		g.refresh()
 	}()
 	return nil

@@ -71,7 +71,7 @@ func adoptNetwork(set settings, ssids []string) (settings, bool) {
 			continue
 		}
 		info, err := askPhone(set, false)
-		if err != nil || info.Current.SSID != s {
+		if err != nil || !sameNetwork(s, info.Current.SSID) {
 			continue
 		}
 		logf("telefonun ağı yeni adıyla tanındı: %s", s)

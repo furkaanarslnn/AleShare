@@ -7,36 +7,6 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import dev.hotspot.wgcore.Stats
-import java.net.Inet4Address
-import java.net.NetworkInterface
-
-/** A private IPv4 address of this phone that a paired device could connect to. */
-data class LocalAddress(val ifName: String, val ip: String) {
-  /** Interfaces that carry a hotspot, Wi-Fi Direct group or USB tethering. */
-  val isShareLink: Boolean
-    get() = ifName.startsWith("ap") || ifName.startsWith("swlan") || ifName.startsWith("p2p") ||
-      ifName.startsWith("rndis") || ifName.startsWith("wlan1") || ifName.startsWith("softap")
-}
-
-private val IGNORED_INTERFACES = listOf("rmnet", "ccmni", "tun", "v4-", "clat", "dummy", "lo")
-
-fun localAddresses(): List<LocalAddress> {
-  val interfaces = try {
-    NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-  } catch (_: Exception) {
-    emptyList()
-  }
-  return interfaces
-    .filter { itf -> runCatching { itf.isUp && !itf.isLoopback }.getOrDefault(false) }
-    .filterNot { itf -> IGNORED_INTERFACES.any { itf.name.startsWith(it) } }
-    .flatMap { itf ->
-      itf.inetAddresses.toList()
-        .filterIsInstance<Inet4Address>()
-        .filter { it.isSiteLocalAddress }
-        .mapNotNull { addr -> addr.hostAddress?.let { LocalAddress(itf.name, it) } }
-    }
-    .sortedByDescending { it.isShareLink }
-}
 
 fun qrBitmap(text: String, size: Int = 720): Bitmap {
   val hints = mapOf(EncodeHintType.MARGIN to 2, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L)

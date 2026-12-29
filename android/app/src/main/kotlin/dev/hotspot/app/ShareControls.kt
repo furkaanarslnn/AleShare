@@ -53,7 +53,6 @@ object ShareControls {
 
   /** Whether sharing can start without asking for anything: opening the Wi-Fi network needs a permission. */
   private fun mayShare(context: Context): Boolean {
-    if (!ownNetworkPreference(context)) return true
     val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
     return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
   }

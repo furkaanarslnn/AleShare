@@ -51,6 +51,43 @@ func parseSSIDs(out string) []string {
 	return ssids
 }
 
+// connectedSSIDs reads the same text and falls back on what Windows calls its connected networks (names) when it
+// hides the SSID because its location setting is off (see locationBlocked). Those names may carry a number of
+// Windows' own ("DIRECT-Ev 2", see sameNetwork). names is asked only then: it takes much longer than netsh.
+func connectedSSIDs(out string, names func() []netEntry) []string {
+	ssids := parseSSIDs(out)
+	if len(ssids) > 0 || !locationBlocked(out) {
+		return ssids
+	}
+	for _, n := range names() {
+		if n.Profile != "" {
+			ssids = append(ssids, n.Profile)
+		}
+	}
+	return ssids
+}
+
+// atPhone reports, for the window, whether this computer is on the phone's network. out is what
+// `netsh wlan show interfaces` printed. When Windows hides the SSID, the phone must be some adapter's gateway
+// (phoneIsGateway); then an open tunnel says the rest, since the watcher service opens it on the phone's network
+// only and closes it elsewhere, and without one the networks' names do. The window looks every few seconds, so the
+// slow question for the names comes last.
+func atPhone(set settings, out string, phoneIsGateway func() bool, tunnel bool, names func() []netEntry) bool {
+	for _, ssid := range parseSSIDs(out) {
+		if knownNetwork(set, ssid) {
+			return true
+		}
+	}
+	if len(parseSSIDs(out)) > 0 || !locationBlocked(out) || !phoneIsGateway() {
+		return false
+	}
+	if tunnel {
+		return true
+	}
+	connected, _ := matchPhone(names(), set.Phone, set.Profile, set.Next)
+	return connected
+}
+
 // parseVisibleSSIDs lists the networks in range, from the text of `netsh wlan show networks`.
 // The lines look like "SSID 1 : name"; the "BSSID" lines and the localized ones are ignored.
 func parseVisibleSSIDs(out string) []string {
@@ -70,11 +107,12 @@ func parseVisibleSSIDs(out string) []string {
 	return ssids
 }
 
-// phoneSSID picks the phone's network out of the networks in range; profiles are the names it may have.
+// phoneSSID picks the phone's network out of the networks in range; profiles are the names it may have. What is in
+// range goes by its own name, without a number from Windows: only the very same name counts.
 func phoneSSID(visible []string, profiles ...string) (string, bool) {
 	for _, s := range visible {
 		for _, p := range profiles {
-			if p != "" && strings.HasPrefix(s, p) {
+			if p != "" && s == p {
 				return s, true
 			}
 		}
@@ -92,6 +130,10 @@ type wlanDisconnect struct {
 // reasonWindowsMovedOn is the disconnect Windows makes by itself when the network has no internet of its own
 // (on the phone's network the internet comes through the tunnel) and a known network with internet is in range.
 const reasonWindowsMovedOn = 13
+
+// reasonOtherPicked is the disconnect of a network because another connection was asked for: on the phone's network
+// that is the user picking another one. (This program asks for no network but the phone's.)
+const reasonOtherPicked = 3
 
 var (
 	eventTime    = regexp.MustCompile(`<TimeCreated SystemTime='([^']+)'`)
@@ -136,6 +178,69 @@ type health struct {
 	// LocationOff: the last look for the phone's network found Windows' location setting off, which hides the
 	// networks around (see locationBlocked). The window then says how to turn it on.
 	LocationOff bool `json:"location_off,omitempty"`
+	// StayAway: the user left the phone's network for another one by hand, so the automatic joining leaves this
+	// computer there (see noteLeave and staysAway). Before, it pulled the computer back within a minute or two.
+	StayAway bool `json:"stay_away,omitempty"`
+	// LeaveSeen is when the latest leaving that set StayAway was: each one counts once.
+	LeaveSeen time.Time `json:"leave_seen,omitzero"`
+	// GoneSince and OfflineSince are since when, while StayAway is set, the phone's network has been out of sight and
+	// this computer in no Wi-Fi network at all (zero: it is not so now).
+	GoneSince    time.Time `json:"gone_since,omitzero"`
+	OfflineSince time.Time `json:"offline_since,omitzero"`
+	// NoProfile: Windows no longer knows the phone's network (it was told to forget it), so it cannot be joined
+	// before the user has joined it once by hand.
+	NoProfile bool `json:"no_profile,omitempty"`
+}
+
+const (
+	leaveFresh = 10 * time.Minute // a leaving longer ago than this says nothing about now
+	// StayAway ends when the phone's network has been gone this long: when it opens again, sharing started anew. A
+	// scan may miss a network that is there, so one look without it is not enough.
+	goneLong = 3 * time.Minute
+	// It also ends after this long without any Wi-Fi: the network the user picked is gone (they took the computer
+	// elsewhere, say), and the phone is better than nothing. Joining the picked one may take a minute of tries.
+	offlineLong = 2 * time.Minute
+)
+
+// noteLeave looks at Windows' latest disconnect and reports whether it was the user leaving the phone's network for
+// another one, not counted before. From then on the automatic joining stays away.
+func (h *health) noteLeave(d wlanDisconnect, set settings, now time.Time) bool {
+	if d.Reason != reasonOtherPicked || !knownNetwork(set, d.Profile) || !d.At.After(h.LeaveSeen) || now.Sub(d.At) >= leaveFresh {
+		return false
+	}
+	h.LeaveSeen, h.StayAway = d.At, true
+	h.GoneSince, h.OfflineSince = time.Time{}, time.Time{}
+	return true
+}
+
+// staysAway takes one look into account (is the phone's network in sight, is this computer in some Wi-Fi network)
+// and reports whether the automatic joining still has to leave this computer where the user put it.
+func (h *health) staysAway(visible, online bool, now time.Time) bool {
+	if !h.StayAway {
+		return false
+	}
+	since := func(t *time.Time, so bool) time.Duration {
+		if !so {
+			*t = time.Time{}
+			return 0
+		}
+		if t.IsZero() {
+			*t = now
+		}
+		return now.Sub(*t)
+	}
+	gone, offline := since(&h.GoneSince, !visible), since(&h.OfflineSince, !online)
+	if gone >= goneLong || offline >= offlineLong {
+		h.backHome()
+		return false
+	}
+	return true
+}
+
+// backHome forgets what kept the automatic joining away. On the phone's network all of it is over.
+func (h *health) backHome() {
+	h.StayAway, h.NoProfile = false, false
+	h.GoneSince, h.OfflineSince = time.Time{}, time.Time{}
 }
 
 // bringBackEvery is how seldom the computer goes back after Windows left the phone's network by itself.
@@ -236,7 +341,7 @@ func matchPhone(nets []netEntry, phone string, profiles ...string) (connected, p
 	for _, n := range nets {
 		profileOK := !named
 		for _, p := range profiles {
-			profileOK = profileOK || (p != "" && strings.HasPrefix(n.Profile, p))
+			profileOK = profileOK || sameNetwork(n.Profile, p)
 		}
 		if profileOK && n.Gateway == phone {
 			return true, true

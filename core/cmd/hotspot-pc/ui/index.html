@@ -68,8 +68,6 @@ svg.i.s18 { width: 18px; height: 18px; } svg.i.s16 { width: 16px; height: 16px; 
 
 .status { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
-.dot.pulse { animation: pulse .8s ease-in-out infinite alternate; }
-@keyframes pulse { from { opacity: .35; } to { opacity: 1; } }
 .tone-ok { color: var(--ok); } .tone-warn { color: var(--warn); } .tone-idle { color: var(--idle); }
 
 button { font: inherit; letter-spacing: inherit; cursor: pointer; border: 0; }
@@ -696,7 +694,6 @@ function render() {
   }
   $("st-chips").innerHTML = chips.join("");
   $("st-chips-gap").hidden = !chips.length;
-  $("st-dot").classList.toggle("pulse", v.tone === "warn");
   $("st-headline").textContent = v.headline;
   $("st-body").textContent = v.body;
   $("st-connect").hidden = state.onNetwork || !state.network;
@@ -849,6 +846,7 @@ window.hsEvent = (e) => {
     case "action": {
       // The look at GitHub the user asked for: what came of it (a newer release is on the page by now, with its button).
       if (e.action === "check") { checking = false; toast(e.error ? e.error : e.detail); break; }
+      if (e.action === "connect") { toast(e.error || "Telefonun ağına bağlandı", e.error ? 9000 : 3200); break; }
       // A change on the phone is no operation of this window: it must not free the buttons while an upgrade runs.
       if (e.action !== "phone") { busy = false; updating = false; }
       const done = { online: "Güncellendi; pencere yeniden açılıyor", autojoin: "Otomatik bağlanma " + (state?.autoJoin ? "açık" : "kapalı"), upgrade: "Güncellendi", uninstall: "AleShare kaldırıldı", phone: "Telefon güncellendi" };
@@ -884,17 +882,17 @@ async function act(fn, ...args) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 3200) {
   const t = $("toast");
   t.textContent = text;
   t.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
+  toastTimer = setTimeout(() => t.classList.remove("show"), ms);
 }
 
 $("start").onclick = startSetup;
 $("repair").onclick = startSetup;
-$("connect").onclick = () => { api.connect(); toast("Bağlanılıyor…"); };
+$("connect").onclick = () => { api.connect(); toast("Bağlanılıyor…", 30000); };
 $("autojoin").onclick = () => act(api.setAutoJoin, !state.autoJoin);
 $("upgrade-btn").onclick = () => act(api.upgrade);
 $("online-btn").onclick = () => { updating = true; act(api.online).then(() => { if (!busy) { updating = false; render(); } }); };
@@ -975,7 +973,7 @@ function preview() {
     setAutoJoin: async (on) => { base.autoJoin = on; await later(); window.hsEvent({ type: "state", state: base }); window.hsEvent({ type: "action", action: "autojoin" }); },
     upgrade: async () => { await later(); base.canUpgrade = false; window.hsEvent({ type: "state", state: base }); window.hsEvent({ type: "action", action: "upgrade" }); },
     uninstall: async () => { await later(); window.hsEvent({ type: "state", state: { ...base, installed: false } }); window.hsEvent({ type: "action", action: "uninstall" }); },
-    connect: async () => {},
+    connect: async () => { await later(); window.hsEvent({ type: "action", action: "connect" }); },
     openLog: async () => {},
     openLocation: async () => {},
     checkOnline: async () => { await later(); await later(); base.onlineChecked = "13.11.2026 07:10"; window.hsEvent({ type: "state", state: base }); window.hsEvent({ type: "action", action: "check", detail: "AleShare güncel." }); },

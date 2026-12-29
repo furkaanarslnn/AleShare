@@ -2,7 +2,7 @@
 
 <h1 align="center">AleShare</h1>
 
-<p align="center">Telefonunuzun mobil internetini bilgisayarınızla, tabletinizle ve diğer telefonlarla paylaşın.</p>
+<p align="center">Telefonunuzun internetini bilgisayarınızla, tabletinizle ve diğer telefonlarla paylaşın.</p>
 
 <p align="center">
   <a href="https://github.com/furkaanarslnn/AleShare/releases/latest/download/AleShare.apk"><img alt="Android için indir" src="https://img.shields.io/badge/Android-AleShare.apk-0B6B80?style=for-the-badge"></a>
@@ -13,7 +13,7 @@
   <a href="https://github.com/furkaanarslnn/AleShare/releases/latest"><img alt="Son sürüm" src="https://img.shields.io/github/v/release/furkaanarslnn/AleShare?label=s%C3%BCr%C3%BCm&color=0B6B80"></a>
 </p>
 
-AleShare, Android telefonunuzu kablosuz bir internet paylaşım noktasına dönüştürür. Telefon kendi Wi-Fi ağını açar; bağlanan cihaz interneti telefonun mobil verisinden alır. Bağlantı şifrelidir ve bağlanan cihazda proxy ayarı gerekmez.
+AleShare, Android telefonunuzu kablosuz bir internet paylaşım noktasına dönüştürür. Telefon kendi Wi-Fi ağını açar; bağlanan cihaz interneti telefonun mobil verisinden ya da telefonun bağlı olduğu Wi-Fi'den alır. Bağlantı şifrelidir ve bağlanan cihazda proxy ayarı gerekmez.
 
 > [!NOTE]
 > Arayüz oluşturulurken yapay zekâ araçlarından yararlanılmıştır.
@@ -60,14 +60,14 @@ Kurulumdan sonra bilgisayar, telefonda paylaşım başladığında kendiliğinde
 
 ## Kullanım
 
-Paylaşmak için uygulamayı açıp **Paylaşımı başlat**'a, bitince **Durdur**'a dokunmanız yeterlidir. Uygulamanın dört bölümü vardır:
+Paylaşmak için uygulamayı açıp **Paylaşımı başlat**'a, bitince **Durdur**'a dokunmanız yeterlidir. Paylaşım kapalıyken **İnternet kaynağı** ile neyin paylaşılacağı seçilir: **Mobil veri** (SIM kart gerekir) ya da **Wi-Fi**. Uygulamanın dört bölümü vardır:
 
 | Bölüm | İçerik |
 | --- | --- |
-| **Paylaş** | Paylaşımı başlatma ve durdurma, Wi-Fi ağı, bağlı cihazlar |
-| **Veri** | Günlük kullanım ve sınır, aylık paket, hız testi |
-| **Ayarlar** | Koruma, tasarruf, Wi-Fi bandı, güncelleme |
+| **Paylaş** | Paylaşımı başlatma ve durdurma, internet kaynağı, Wi-Fi ağı, bağlı cihazlar |
 | **Bağlan** | Bu cihazı başka bir telefonun paylaşımına bağlama |
+| **Veri** | Günlük kullanım ve sınır, aylık paket, hız testi |
+| **Ayarlar** | Reklam engelleme, veri tasarrufu, pil koruması, Wi-Fi bandı, güncelleme |
 
 Windows programı bağlantının durumunu ve telefonun bilgilerini gösterir; telefonun ayarları oradan da değiştirilebilir. Program, saatin yanındaki simgeden açılır.
 
@@ -104,10 +104,10 @@ Windows programı bağlantının durumunu ve telefonun bilgilerini gösterir; te
 
 ## Sorun giderme
 
-- **Bilgisayar telefonun ağını görmüyor:** Wi-Fi'yi kapatıp açın. Ağ yine görünmezse telefonda **Ayarlar → Wi-Fi ağı → Bant** bölümünden 2,4 GHz'i seçin.
-- **Bağlı görünüyor ama internet yok:** telefonda paylaşımın açık olduğunu ve mobil verinin çalıştığını denetleyin.
+- **Bilgisayar telefonun ağını görmüyor:** Wi-Fi'yi kapatıp açın. Ağ yine görünmezse telefonda paylaşımı durdurup **Ayarlar → Wi-Fi ağı → Bant** bölümünden 2,4 GHz'i seçin.
+- **Bağlı görünüyor ama internet yok:** telefonda paylaşımın açık olduğunu ve paylaşılan bağlantının (mobil veri ya da Wi-Fi) çalıştığını denetleyin.
 - **Paylaşım kendiliğinden duruyor:** telefonda Wi-Fi açık olmalıdır. Pil uyarısındaki **Düzelt** düğmesi arka plan kısıtlamasını kaldırır.
-- **Bazı siteler açılmıyor:** **Ayarlar → Koruma ve tasarruf** bölümünde AleDPI modunu açmayı ya da reklam engellemeyi kapatmayı deneyin.
+- **Bazı siteler açılmıyor:** **Ayarlar → Paylaşım** bölümünde **Reklam engelleme**'yi kapatmayı ya da **AleDPI modu**'nu açmayı deneyin.
 
 Çözemediğiniz sorunları [Issues](https://github.com/furkaanarslnn/AleShare/issues) sekmesinden bildirebilirsiniz.
 
@@ -134,7 +134,7 @@ Derlemek için Windows'ta `.\build-android.ps1` çalıştırılır (Go, gomobile
 
 - Paylaşan telefon, Wi-Fi Direct ile kendi kablosuz ağını açar.
 - Telefonda kullanıcı alanında çalışan bir WireGuard sunucusu bulunur; her cihaz kendi anahtarıyla bağlanır.
-- Tünelden gelen trafik, kullanıcı alanındaki bir ağ geçidiyle telefonun mobil verisine iletilir. Root yetkisi gerekmez.
+- Tünelden gelen trafik, kullanıcı alanındaki bir ağ geçidiyle telefonun mobil verisine ya da bağlı olduğu Wi-Fi'ye iletilir. Root yetkisi gerekmez.
 - DNS sorgularını telefon yanıtlar ve HTTPS üzerinden çözer; şifreli sunuculara ulaşılamadığında sorgu şifresiz gönderilir.
 - Windows programı, resmî WireGuard for Windows hizmetini kullanır; yoksa kurulum sırasında indirip kurar.
 

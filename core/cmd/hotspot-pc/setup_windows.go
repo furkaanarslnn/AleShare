@@ -16,7 +16,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -277,7 +279,7 @@ func joinPhoneWifi(ui setupUI) (phone, profile string, err error) {
 			added = true
 		}
 		ui.Step(stepWifi, ssid+" ağına bağlanılıyor…")
-		_ = run("netsh.exe", "wlan", "connect", "name="+ssid, "ssid="+ssid)
+		_ = joinNetwork(ssid)
 		if waitFor(30*time.Second, func() bool { _, _, ok := onPhoneNetwork(); return ok }) {
 			continue // the top of the loop reports it
 		}
@@ -713,12 +715,58 @@ func probeTunnel() bool {
 	return strings.Contains(string(out), "TTL=") // "TTL=" is not translated
 }
 
+// currentSSIDs lists the networks this computer is connected to: by the Wi-Fi's own names, or by Windows' names for
+// them when it hides those.
 func currentSSIDs() []string {
-	out, err := command("netsh.exe", "wlan", "show", "interfaces").Output()
-	if err != nil {
-		return nil
+	return connectedSSIDs(wlanStatus(), networkNames)
+}
+
+// onPhone is atPhone with what Windows says now.
+func onPhone(set settings, tunnel bool) bool {
+	return atPhone(set, wlanStatus(), func() bool { return isGateway(set.Phone) }, tunnel, networkNames)
+}
+
+// wlanStatus is netsh's text about the Wi-Fi adapters, also when it refuses (see locationBlocked).
+func wlanStatus() string {
+	out, _ := command("netsh.exe", "wlan", "show", "interfaces").CombinedOutput()
+	return string(out)
+}
+
+func networkNames() []netEntry {
+	nets, _ := networks() // none when they cannot be read
+	return nets
+}
+
+// isGateway reports whether a connected adapter of this computer has ip as its gateway.
+func isGateway(ip string) bool {
+	want := net.ParseIP(ip)
+	if want == nil {
+		return false
 	}
-	return parseSSIDs(string(out))
+	size := uint32(16 << 10)
+	for range 3 { // the list may grow between two calls
+		buf := make([]uint64, size/8+1) // aligned for the structures in it
+		first := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0]))
+		err := windows.GetAdaptersAddresses(windows.AF_INET, windows.GAA_FLAG_INCLUDE_GATEWAYS, 0, first, &size)
+		if errors.Is(err, windows.ERROR_BUFFER_OVERFLOW) {
+			continue
+		}
+		if err != nil {
+			return false
+		}
+		for a := first; a != nil; a = a.Next {
+			if a.OperStatus != windows.IfOperStatusUp {
+				continue
+			}
+			for g := a.FirstGatewayAddress; g != nil; g = g.Next {
+				if g.Address.IP().Equal(want) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return false
 }
 
 // joinPhoneNetwork connects to the phone's network if it is in range. Windows rescans only every few
@@ -730,11 +778,26 @@ func joinPhoneNetwork(set settings) {
 	if h.joinQuiet(now) {
 		return
 	}
+	// Without a profile Windows cannot join: say so once and wait for the user, instead of trying for ever.
+	saved := savedNetworks(set)
+	if missing := len(saved) == 0; missing != h.NoProfile {
+		h.NoProfile = missing
+		saveHealth(h)
+		if missing {
+			logf("Windows telefonun ağını unutmuş (%s): bir kez elle bağlanılınca kendiliğinden geçiş sürer", set.Profile)
+		} else {
+			logf("telefonun ağı Windows'ta yeniden kayıtlı")
+		}
+	}
+	if h.NoProfile {
+		return
+	}
 	_ = scanWifi()
 	time.Sleep(4 * time.Second) // the scan answers asynchronously
 	// Windows may have joined by itself meanwhile (a profile that connects automatically): asking again would
 	// only drop that connection and make a new one.
-	for _, s := range currentSSIDs() {
+	ssids := currentSSIDs()
+	for _, s := range ssids {
 		if knownNetwork(set, s) {
 			return
 		}
@@ -750,7 +813,17 @@ func joinPhoneNetwork(set settings) {
 	if err != nil || h.LocationOff {
 		return
 	}
-	ssid, ok := phoneSSID(parseVisibleSSIDs(string(out)), set.Profile, set.Next)
+	visible := parseVisibleSSIDs(string(out))
+	if h.StayAway {
+		_, inSight := phoneSSID(visible, set.Profile, set.Next)
+		stays := h.staysAway(inSight, len(ssids) > 0, now)
+		saveHealth(h)
+		if stays {
+			return
+		}
+		logf("telefonun ağına kendiliğinden geçiş yeniden açık")
+	}
+	ssid, ok := phoneSSID(visible, saved...)
 	if !ok {
 		return
 	}
@@ -760,9 +833,77 @@ func joinPhoneNetwork(set settings) {
 	// successful join lands on the phone's network, and leaving it later resets this (see cmdReconcile).
 	h.NoJoinUntil = now.Add(pauseAfterFailed)
 	saveHealth(h)
-	if err := run("netsh.exe", "wlan", "connect", "name="+ssid, "ssid="+ssid); err != nil {
-		// No saved profile (never joined by hand, or forgotten) or a wrong password.
+	if err := joinNetwork(ssid); err != nil {
 		logf("bağlanılamadı: %v", err)
+	}
+}
+
+// joinNetwork asks Windows to join a network it has a profile for. netsh goes first: it refuses a network that is out
+// of range without dropping the current one. With Windows' location setting off it refuses every network, because it
+// may not look; then Windows is asked directly (see connectProfile).
+func joinNetwork(name string) error {
+	err := run("netsh.exe", "wlan", "connect", "name="+name, "ssid="+name)
+	if err != nil && locationBlocked(err.Error()) {
+		return connectProfile(name)
+	}
+	return err
+}
+
+// joining is set while joinNow runs: a second click must not shake a connection that is being made.
+var joining atomic.Bool
+
+// joinNow joins the phone's network because the user wants it now, and waits until this computer is there. When that
+// did not work, hint is what to tell the user. Neither there nor a hint: an earlier click is still at it.
+func joinNow(set settings) (joined bool, hint string) {
+	if !joining.CompareAndSwap(false, true) {
+		return false, ""
+	}
+	defer joining.Store(false)
+	there := func() bool { return onPhone(set, false) }
+	if there() {
+		return true, ""
+	}
+	saved := savedNetworks(set)
+	if len(saved) == 0 {
+		return false, "Windows telefonun ağını unutmuş. " + forgottenHint(set.Profile)
+	}
+	// Taking the request says nothing yet: Windows also takes one for a network that is not there.
+	if joinNetwork(saved[0]) == nil && waitFor(joinWait, there) {
+		return true, ""
+	}
+	return false, "Telefonun ağına bağlanılamadı. Telefonda paylaşımın açık olduğuna bak ya da Wi-Fi listesinden " + saved[0] + " ağını seç."
+}
+
+// joinWait is how long joinNow waits: joining and getting an address takes up to about ten seconds.
+const joinWait = 25 * time.Second
+
+// savedNetworks lists the names of the phone's network that Windows has a profile for. A name only counts as
+// missing when Windows says so twice over: it is not in the list, and asking for it by name fails too (the list comes
+// in the console's code page, where a name with other letters may not be recognized).
+func savedNetworks(set settings) []string {
+	var saved []string
+	list, err := command("netsh.exe", "wlan", "show", "profiles").Output()
+	for _, name := range []string{set.Profile, set.Next} {
+		if name == "" {
+			continue
+		}
+		if err != nil || profileListed(string(list), name) || run("netsh.exe", "wlan", "show", "profile", "name="+name) == nil {
+			saved = append(saved, name)
+		}
+	}
+	return saved
+}
+
+// noteLeaving takes Windows' latest disconnect into account: whoever leaves the phone's network for another one by
+// hand is not pulled back (see health.StayAway).
+func noteLeaving(h *health, set settings) {
+	d, ok := lastDisconnect()
+	if !ok || !h.noteLeave(d, set, time.Now()) {
+		return
+	}
+	saveHealth(*h)
+	if set.AutoJoin {
+		logf("telefonun ağından elle başka bir ağa geçildi: kendiliğinden geri dönülmeyecek")
 	}
 }
 
@@ -796,7 +937,7 @@ func bringBack(d wlanDisconnect) {
 	h.BroughtBack = now
 	saveHealth(h)
 	logf("Windows telefonun ağından kendiliğinden ayrıldı (%s), geri dönülüyor", d.Profile)
-	if err := run("netsh.exe", "wlan", "connect", "name="+d.Profile, "ssid="+d.Profile); err != nil {
+	if err := joinNetwork(d.Profile); err != nil {
 		logf("geri dönülemedi: %v", err)
 	}
 }
@@ -871,6 +1012,10 @@ func cmdAutoJoin(args []string) error {
 	set.AutoJoin = fs.Arg(0) == "on"
 	err = saveSettings(set)
 	if err == nil {
+		if h := loadHealth(); set.AutoJoin && h.StayAway {
+			h.backHome() // switched on just now: that is what the user wants
+			saveHealth(h)
+		}
 		logf("otomatik bağlanma %s", onOff(set.AutoJoin))
 		if !*q.quiet {
 			fmt.Printf("Otomatik bağlanma %s.\n", onOff(set.AutoJoin))
@@ -919,6 +1064,8 @@ func cmdReconcile() error {
 			set, here = adoptNetwork(set, ssids)
 		}
 		if !here {
+			h := loadHealth()
+			noteLeaving(&h, set)
 			if d, moved := windowsMovedOn(set); moved {
 				bringBack(d) // and no automatic joining meanwhile: Windows would only leave again
 			} else if set.AutoJoin {
@@ -944,6 +1091,10 @@ func cmdReconcile() error {
 
 	h := loadHealth()
 	now := time.Now()
+	if want && (h.StayAway || h.NoProfile) {
+		h.backHome()
+		saveHealth(h)
+	}
 	switch {
 	case want && !running:
 		if !answered && h.Answers && h.DeadEnds > 0 {
@@ -969,7 +1120,9 @@ func cmdReconcile() error {
 		return startTunnel()
 	case !want && running:
 		logf("telefonun ağından çıkıldı, bağlantı kapatılıyor")
-		saveHealth(health{BroughtBack: h.BroughtBack, Answers: h.Answers}) // the rest starts afresh on the next visit
+		h = health{BroughtBack: h.BroughtBack, Answers: h.Answers, LeaveSeen: h.LeaveSeen} // the rest starts afresh on the next visit
+		saveHealth(h)
+		noteLeaving(&h, set)
 		return stopTunnel()
 	case want && running:
 		// On the phone's network with the tunnel up: is the phone really answering? If the app

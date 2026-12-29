@@ -2,13 +2,8 @@ package dev.hotspot.app.ui
 
 import android.Manifest
 import android.app.Activity
-import android.app.StatusBarManager
-import android.content.ComponentName
 import android.graphics.drawable.Icon
-import androidx.annotation.RequiresApi
 import dev.hotspot.app.R
-import androidx.compose.ui.graphics.vector.ImageVector
-import dev.hotspot.app.ShareTileService
 import dev.hotspot.app.SimCard
 import dev.hotspot.app.Source
 import dev.hotspot.app.setSourcePreference
@@ -33,50 +28,29 @@ import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,14 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -116,23 +88,16 @@ import dev.hotspot.app.Controls
 import dev.hotspot.app.CoreHolder
 import dev.hotspot.app.DataUsage
 import dev.hotspot.app.GatewayService
-import dev.hotspot.app.limitLabel
 import dev.hotspot.app.GatewayState
-import dev.hotspot.app.GatewayUiState
 import dev.hotspot.app.JoinInbox
 import dev.hotspot.app.QrPhoto
-import dev.hotspot.app.LocalAddress
 import dev.hotspot.app.PairingBridge
 import dev.hotspot.app.TrafficStats
-import dev.hotspot.app.WifiChange
 import dev.hotspot.app.connectedFollowers
 import dev.hotspot.app.setSplitPreference
 import dev.hotspot.app.splitPreference
-import dev.hotspot.app.WifiCredentials
 import dev.hotspot.app.WifiNetwork
 import dev.hotspot.app.humanBytes
-import dev.hotspot.app.localAddresses
-import dev.hotspot.app.ownNetworkPreference
 import dev.hotspot.app.qrBitmap
 import dev.hotspot.app.toTraffic
 import dev.hotspot.app.ui.theme.HotspotTheme
@@ -143,7 +108,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -152,19 +116,13 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import dev.hotspot.app.Guard
 import dev.hotspot.app.Guests
 import dev.hotspot.app.Plan
 import dev.hotspot.app.Updates
 import dev.hotspot.app.SpeedTest
 import dev.hotspot.app.OnlineUpdate
-import dev.hotspot.app.QuietHours
 import dev.hotspot.app.Tr
-import dev.hotspot.app.bitRate
-import dev.hotspot.app.bottleneck
 
 private const val PAIRING_REOPEN_MILLIS = 30_000L
 private const val ACTIVE_PEER_SECONDS = 75L
@@ -217,11 +175,9 @@ private const val OWN_NETWORK_ADDRESS = "192.168.49.1"
 /**
  * Where a device that is added finds this phone. On the app's own network that is always the same address,
  * whether sharing runs right now or not; the address the phone has at this moment on another network (the Wi-Fi
- * at home, while sharing is off) is not it, and a device given that one never connected. Without the app's own
- * network it is the address picked in the settings.
+ * at home, while sharing is off) is not it, and a device given that one never connected.
  */
-internal fun deviceEndpoint(ownNetwork: Boolean, pickedIp: String?, port: Int): String =
-  if (ownNetwork || pickedIp == null) "$OWN_NETWORK_ADDRESS:$port" else "$pickedIp:$port"
+internal fun deviceEndpoint(port: Int): String = "$OWN_NETWORK_ADDRESS:$port"
 
 /** Share the internet of this phone, or use the internet of another phone. */
 /** The app's sections, in the bar at the bottom: sharing, data, settings, and joining another phone. */
@@ -256,8 +212,6 @@ fun MainScreen() {
 
   val pairingRequest by PairingBridge.request.collectAsStateWithLifecycle()
   var peers by remember { mutableStateOf(peerNames(core)) }
-  var addresses by remember { mutableStateOf(localAddresses()) }
-  var chosenIp by remember { mutableStateOf<String?>(null) }
   var traffic by remember { mutableStateOf<TrafficStats?>(null) }
   var ignoringBattery by remember { mutableStateOf(isIgnoringBattery(context)) }
   var usageAccess by remember { mutableStateOf(Plan.hasUsageAccess(context)) }
@@ -267,12 +221,8 @@ fun MainScreen() {
   var pairing by shownPairing
   var removing by remember { mutableStateOf<String?>(null) }
   var problem by remember { mutableStateOf<String?>(null) }
-  val ownNetwork = remember { ownNetworkPreference(context) } // always: the app opens its own network
   var showPassword by remember { mutableStateOf(false) }
-  var advanced by rememberSaveable { mutableStateOf(false) }
   var changingWifi by remember { mutableStateOf(false) }
-  var tileAdded by remember { mutableStateOf(ShareTileService.added(context)) }
-  var removingTile by remember { mutableStateOf<String?>(null) }
   var splitTls by remember { mutableStateOf(splitPreference(context)) }
   var blockAds by remember { mutableStateOf(Controls.blockAds(context)) }
   var saveData by remember { mutableStateOf(Controls.saveData(context)) }
@@ -340,7 +290,6 @@ fun MainScreen() {
       var lastOpened = 0L
       try {
         while (true) {
-          addresses = localAddresses()
           // Both may have been allowed in the system settings a moment ago.
           ignoringBattery = isIgnoringBattery(context)
           Plan.hasUsageAccess(context).let {
@@ -349,13 +298,13 @@ fun MainScreen() {
               planTick++ // the plan counts the whole phone from now on
             }
           }
-          tileAdded = ShareTileService.added(context) // the user may take the tile out in the panel itself
           splitTls = splitPreference(context) // the notification's button may have switched the mode
           // A paired computer may have changed these from its window.
           blockAds = Controls.blockAds(context)
           saveData = Controls.saveData(context)
           priority = Controls.priority(context)
           guard = Controls.guard(context)
+          limitMb = DataUsage.limitMb(context)
           deviceTick++
           usage = DataUsage.today(context) // the service adds to it while sharing
           peers = peerNames(core)
@@ -418,14 +367,12 @@ fun MainScreen() {
     }
   }
 
-  val selected = addresses.firstOrNull { it.ip == chosenIp } ?: addresses.firstOrNull()
-
   // Whatever the user answers, start: the service says what is missing instead of failing silently.
   val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-    GatewayService.start(context, ownNetwork = ownNetwork)
+    GatewayService.start(context)
   }
   val begin: () -> Unit = {
-    if (ownNetwork && !wifiOn(context)) {
+    if (!wifiOn(context)) {
       // The app's own network is Wi-Fi Direct, on the Wi-Fi radio: have it switched on, then start by itself.
       GatewayState.update { it.copy(error = null) }
       startWhenWifiUntil = SystemClock.elapsedRealtime() + WIFI_WAIT_MILLIS
@@ -433,17 +380,15 @@ fun MainScreen() {
     } else {
       val wanted = buildList {
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        if (ownNetwork) {
-          if (Build.VERSION.SDK_INT >= 33) {
-            add(Manifest.permission.NEARBY_WIFI_DEVICES)
-          } else {
-            // Android 12 shows nothing at all when the precise location is asked for without the approximate one.
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-          }
+        if (Build.VERSION.SDK_INT >= 33) {
+          add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+          // Android 12 shows nothing at all when the precise location is asked for without the approximate one.
+          add(Manifest.permission.ACCESS_FINE_LOCATION)
+          add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
       }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-      if (wanted.isEmpty()) GatewayService.start(context, ownNetwork = ownNetwork) else permissions.launch(wanted.toTypedArray())
+      if (wanted.isEmpty()) GatewayService.start(context) else permissions.launch(wanted.toTypedArray())
     }
   }
   // Wi-Fi was off at "Paylaşımı başlat": start once the user has switched it on (in the system's panel), for a while.
@@ -580,7 +525,7 @@ fun MainScreen() {
                 onToggle = { if (state.running || state.starting) GatewayService.stop(context) else begin() },
               )
             }
-            Reveal(state.running && ownNetwork) {
+            Reveal(state.running) {
               NetworkPanel(
                 wifi = wifi,
                 change = state.wifiChange,
@@ -627,9 +572,15 @@ fun MainScreen() {
 
           Tab.Settings -> {
             SettingsContent(
+              blockAds = blockAds,
               saveData = saveData,
               priority = priority,
               splitTls = splitTls,
+              onBlockAds = {
+                blockAds = it
+                Controls.setBlockAds(context, it)
+                core.setBlockAds(it)
+              },
               onSaveData = {
                 saveData = it
                 Controls.setSaveData(context, it)
@@ -746,17 +697,17 @@ fun MainScreen() {
       taken = peers,
       onCreate = { name, hours, mb ->
         addingGuest = false
-        val endpoint = deviceEndpoint(ownNetwork && chosenIp == null, selected?.ip, state.port)
+        val endpoint = deviceEndpoint(state.port)
         try {
           val config = core.addPeer(name, endpoint)
           CoreHolder.save(context, core)
           val until = if (hours > 0) System.currentTimeMillis() + hours * 3_600_000L else 0L
           Guests.add(context, name, until, mb)
           peers = peerNames(core)
-          val link = if (ownNetwork) runCatching { Wgcore.encodeJoin(wifi.ssid, wifi.passphrase, config) }.getOrNull() else null
+          val link = runCatching { Wgcore.encodeJoin(wifi.ssid, wifi.passphrase, config) }.getOrNull()
           pairing = Pairing(
             name, config, qrBitmap(config).asImageBitmap(), link, link?.let { qrBitmap(it).asImageBitmap() },
-            wifiQr = if (ownNetwork) qrBitmap(WifiNetwork.qrText(wifi)).asImageBitmap() else null,
+            wifiQr = qrBitmap(WifiNetwork.qrText(wifi)).asImageBitmap(),
             guestNote = Guests.note(context, name),
           )
         } catch (e: Exception) {
@@ -781,7 +732,6 @@ fun MainScreen() {
 
   if (showSheet) {
     AddDeviceSheet(
-      canScanQr = ownNetwork || selected != null,
       sharing = state.running,
       onComputer = {
         showSheet = false
@@ -806,8 +756,6 @@ fun MainScreen() {
 
   wifiQr?.let { WifiQrDialog(ssid = wifi.ssid, qr = it, onDismiss = { wifiQr = null }) }
 
-  removingTile?.let { name -> RemoveTileDialog(name = name, onDismiss = { removingTile = null }) }
-
   if (changingWifi && state.running) {
     ChangeWifiDialog(
       current = wifi,
@@ -824,13 +772,13 @@ fun MainScreen() {
   if (showName) {
     NameDeviceDialog(
       onCreate = { name ->
-        val endpoint = deviceEndpoint(ownNetwork && chosenIp == null, selected?.ip, state.port)
+        val endpoint = deviceEndpoint(state.port)
         try {
           val config = core.addPeer(name, endpoint)
           CoreHolder.save(context, core)
           peers = peerNames(core)
           // For another phone running this app one code is enough: it carries the Wi-Fi network too.
-          val link = if (ownNetwork) runCatching { Wgcore.encodeJoin(wifi.ssid, wifi.passphrase, config) }.getOrNull() else null
+          val link = runCatching { Wgcore.encodeJoin(wifi.ssid, wifi.passphrase, config) }.getOrNull()
           pairing = Pairing(name, config, qrBitmap(config).asImageBitmap(), link, link?.let { qrBitmap(it).asImageBitmap() })
         } catch (e: Exception) {
           problem = e.message ?: e.toString()
@@ -1002,28 +950,6 @@ private fun scanLink(context: Context, onLink: (String) -> Unit, onUnavailable: 
   }.onFailure { onUnavailable() }
 }
 
-/**
- * Asks the system to put one of this app's tiles ([service], shown as [label] with [icon]) into Quick Settings; the
- * system shows its own dialog for that. [markAdded] is called when it is in the panel, [done] after any answer.
- */
-@RequiresApi(33)
-private fun requestAddTile(context: Context, service: Class<*>, label: Int, icon: Int, markAdded: () -> Unit, done: () -> Unit) {
-  context.getSystemService(StatusBarManager::class.java).requestAddTileService(
-    ComponentName(context, service),
-    context.getString(label),
-    Icon.createWithResource(context, icon),
-    context.mainExecutor,
-  ) { result ->
-    val added = result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
-    if (added) markAdded()
-    done()
-    // The user saying no needs no answer; anything else is a failure worth explaining.
-    if (!added && result != StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED) {
-      Toast.makeText(context, "Eklenemedi. Bildirim panelinde düzenle simgesinden elle ekleyebilirsin.", Toast.LENGTH_LONG).show()
-    }
-  }
-}
-
 private fun clipboardText(context: Context): String? =
   context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
 
@@ -1083,9 +1009,11 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
  */
 @Composable
 private fun SettingsContent(
+  blockAds: Boolean,
   saveData: Boolean,
   priority: Boolean,
   splitTls: Boolean,
+  onBlockAds: (Boolean) -> Unit,
   onSaveData: (Boolean) -> Unit,
   onPriority: (Boolean) -> Unit,
   onSplit: (Boolean) -> Unit,
@@ -1104,6 +1032,8 @@ private fun SettingsContent(
     Spacer(Modifier.height(16.dp))
   }
   SettingsGroup("Paylaşım") {
+    SwitchRow("Reklam engelleme", "Bir site düzgün açılmazsa kapat", blockAds, onBlockAds, enabled = !locked)
+    RowDivider()
     SwitchRow("Veri tasarrufu", "Sistem ve oyun güncellemeleri indirilmez", saveData, onSaveData, enabled = !locked)
     RowDivider()
     SwitchRow("Akıllı öncelik", "Görüşme ve oyunlar önce gelir", priority, onPriority, enabled = !locked)
@@ -1118,8 +1048,8 @@ private fun SettingsContent(
   }
 
   SettingsGroup("Wi-Fi ağı") {
-    Row(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-      Column(modifier = Modifier.weight(1f)) {
+    val name: @Composable (Modifier) -> Unit = { modifier ->
+      Column(modifier = modifier) {
         Text("Bant", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
         Caption(
           when {
@@ -1129,11 +1059,25 @@ private fun SettingsContent(
           }
         )
       }
-      Spacer(Modifier.width(16.dp))
+    }
+    val choice: @Composable (Modifier) -> Unit = { modifier ->
       SegmentedSwitch(
         options = listOf(false to "2,4 GHz", true to "5 GHz"), selected = band5, onSelect = { if (it != band5) onBand5(it) }, enabled = !locked && !bandLocked,
-        modifier = Modifier.width(176.dp),
+        modifier = modifier,
       )
+    }
+    if (LocalDensity.current.fontScale > 1.3f) {
+      // Large letters: "2,4 GHz" was cut to "2,4" beside the name, so the choice gets the whole width below it.
+      Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        name(Modifier.fillMaxWidth())
+        choice(Modifier.fillMaxWidth())
+      }
+    } else {
+      Row(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        name(Modifier.weight(1f))
+        Spacer(Modifier.width(16.dp))
+        choice(Modifier.width(176.dp))
+      }
     }
   }
 

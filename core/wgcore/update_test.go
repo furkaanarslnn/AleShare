@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -196,6 +197,30 @@ func TestPhoneStatusAndControls(t *testing.T) {
 	}
 	if c.TakeControls() != "" {
 		t.Fatal("handed over twice")
+	}
+}
+
+// The app reads the queue line by line. A request spread over lines, with a key given several times, is one object
+// whose last value counts, while a line in its middle is a change of its own: a device must not get one through.
+func TestAControlIsOneLine(t *testing.T) {
+	s := newTestStore(t, local)
+	c := &Core{upd: s.u}
+	body := "{\"speedtest\":\n{\"resume\":\"Tablet\"}\n,\"speedtest\":\n{\"limit_mb\":0}\n,\"speedtest\":true}"
+	if code, _ := s.do(t, "POST", "/phone?t="+deviceToken(s.tok), []byte(body)); code != 200 {
+		t.Fatalf("a request that asks for a speed test: %d", code)
+	}
+	if got := c.TakeControls(); got != `{"speedtest":true}` {
+		t.Fatalf("a device got more through than a speed test: %q", got)
+	}
+	// A computer's request keeps its meaning, large numbers and names included.
+	s.do(t, "POST", "/phone?t="+s.tok, []byte("{\"limit_mb\":1048576,\r\n\"pause\":\"Çocuk & tablet\"}"))
+	got := c.TakeControls()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(got), &m); err != nil || strings.ContainsAny(got, "\r\n") {
+		t.Fatalf("a computer's request: %q (%v)", got, err)
+	}
+	if !strings.Contains(got, "1048576") || m["pause"] != "Çocuk & tablet" || len(m) != 2 {
+		t.Fatalf("a computer's request: %q", got)
 	}
 }
 

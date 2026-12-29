@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,5 +182,62 @@ func TestFallbackWhenTheServersTimeOut(t *testing.T) {
 	began = time.Now()
 	if _, _, err := r.Resolve(context.Background(), query); err != nil || time.Since(began) > time.Second {
 		t.Fatalf("the next lookup waited for the servers again: %v, %v", time.Since(began), err)
+	}
+}
+
+// network dials like the phone: while its network is gone nothing can be dialed at all, and while it blocks HTTPS only
+// UDP goes through.
+type network struct{ gone, blocks atomic.Bool }
+
+func (n *network) DialContext(ctx context.Context, proto, addr string) (net.Conn, error) {
+	if n.gone.Load() || n.blocks.Load() && proto != "udp" {
+		return nil, errors.New("no way there")
+	}
+	return (&net.Dialer{}).DialContext(ctx, proto, addr)
+}
+
+// Without any network nothing answers, the fallback neither. That must not count against the DoH servers: the first
+// query after the network is back goes encrypted, not in plain for half a minute.
+func TestEncryptedAtOnceAfterTheNetworkWasGone(t *testing.T) {
+	srv, cfg := dohServer(t)
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			buf[2] |= 0x80
+			pc.WriteTo(buf[:n], from)
+		}
+	}()
+	var n network
+	addr := strings.TrimPrefix(srv.URL, "https://")
+	resolver := func() *doh.Resolver {
+		return doh.New(&n, []doh.Server{{URL: "https://example.com/dns-query", Addr: addr}}, netip.MustParseAddrPort(pc.LocalAddr().String()), cfg)
+	}
+	r := resolver()
+	n.gone.Store(true)
+	if _, _, err := r.Resolve(context.Background(), query); err == nil {
+		t.Fatal("an answer without a network")
+	}
+	n.gone.Store(false)
+	if _, encrypted, err := r.Resolve(context.Background(), query); err != nil || !encrypted {
+		t.Fatalf("the network is back: encrypted=%v err=%v", encrypted, err)
+	}
+	// A network that lets only plain DNS out still has the servers left alone for a while.
+	r = resolver() // without a connection from before
+	n.blocks.Store(true)
+	if _, encrypted, err := r.Resolve(context.Background(), query); err != nil || encrypted {
+		t.Fatalf("HTTPS blocked: encrypted=%v err=%v", encrypted, err)
+	}
+	n.blocks.Store(false)
+	if _, encrypted, err := r.Resolve(context.Background(), query); err != nil || encrypted {
+		t.Fatalf("a moment later: encrypted=%v err=%v", encrypted, err)
 	}
 }

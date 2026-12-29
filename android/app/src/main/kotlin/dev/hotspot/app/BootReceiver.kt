@@ -23,7 +23,7 @@ class BootReceiver : BroadcastReceiver() {
     if (intent.action == Intent.ACTION_BOOT_COMPLETED) GatewayService.forgetSharing(context)
     if (sharingAfter(intent.action, GatewayService.wasSharing(context)) && sourceUsable(context)) {
       // Android lets an app start its foreground service right after it was updated.
-      runCatching { GatewayService.start(context, ownNetwork = ownNetworkPreference(context)) }
+      runCatching { GatewayService.start(context) }
     } else {
       // A mark that is not acted on now is a stale one: a later update must not act on it either.
       GatewayService.forgetSharing(context)

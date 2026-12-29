@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestReconcileRunsOneAtATime(t *testing.T) {
@@ -54,5 +55,26 @@ func TestSetupMark(t *testing.T) {
 	resume() // a second call does nothing
 	if setupRunning() {
 		t.Fatal("the mark outlived the setup")
+	}
+}
+
+// The structure goes to Windows as it is: every field must sit where Windows reads it (64-bit).
+func TestConnectionParametersLayout(t *testing.T) {
+	var p wlanConnectionParameters
+	if s := unsafe.Sizeof(p); s != 40 {
+		t.Errorf("size %d", s)
+	}
+	if a, b, c, d := unsafe.Offsetof(p.profile), unsafe.Offsetof(p.ssid), unsafe.Offsetof(p.bssType), unsafe.Offsetof(p.flags); a != 8 || b != 16 || c != 32 || d != 36 {
+		t.Errorf("offsets %d %d %d %d", a, b, c, d)
+	}
+}
+
+// Windows refuses a network it has no profile for, and the refusal is passed on.
+func TestConnectProfileRefused(t *testing.T) {
+	if err := connectProfile("AleShare test: no such network"); err == nil {
+		t.Fatal("a network that does not exist was accepted")
+	}
+	if err := connectProfile("a\x00b"); err == nil {
+		t.Fatal("a name with a zero in it was accepted")
 	}
 }

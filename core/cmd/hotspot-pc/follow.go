@@ -63,14 +63,20 @@ func planFollow(set settings, applied *wifiinfo.Network, info wifiinfo.Info) (se
 }
 
 // knownNetwork reports whether ssid is the phone's network, as it is now or as it will be after a change.
-// Windows may add " 2" to the name of a network it has seen before, hence the prefix.
 func knownNetwork(set settings, ssid string) bool {
-	for _, p := range []string{set.Profile, set.Next} {
-		if p != "" && strings.HasPrefix(ssid, p) {
-			return true
-		}
+	return sameNetwork(ssid, set.Profile) || sameNetwork(ssid, set.Next)
+}
+
+// sameNetwork reports whether name, as Windows lists a connection, is the network ssid: the same name, or that name
+// with the number Windows adds to a network it has seen before ("DIRECT-Ev 2"). Another phone's network whose name
+// only begins alike ("DIRECT-Evren") is not. An empty ssid is no network.
+func sameNetwork(name, ssid string) bool {
+	rest, ok := strings.CutPrefix(name, ssid)
+	if ssid == "" || !ok {
+		return false
 	}
-	return false
+	number := strings.TrimLeft(rest, " ")
+	return rest == "" || number != rest && number != "" && strings.Trim(number, "0123456789") == ""
 }
 
 // wlanProfileXML is a Windows Wi-Fi profile for a network of the phone. mode is "auto" (Windows joins it by

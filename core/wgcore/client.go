@@ -72,14 +72,16 @@ func (c *ClientTunnel) RxBytes() int64 { return c.stats().Rx }
 // TxBytes is what went out through the tunnel.
 func (c *ClientTunnel) TxBytes() int64 { return c.stats().Tx }
 
-// HandshakeAge is the seconds since the phone last answered, or -1 if it never has. A tunnel without a
-// recent handshake is not connected, whatever the VPN icon says.
-func (c *ClientTunnel) HandshakeAge() int64 {
+// LastHandshake tells one handshake with the phone from the next: the wall-clock time (Unix nanoseconds) the last one
+// was made at, or 0 if the phone has never answered. Its age is for the app to measure, by a clock that nobody sets:
+// the wall clock may be corrected at any moment. A tunnel without a recent handshake is not connected, whatever the
+// VPN icon says.
+func (c *ClientTunnel) LastHandshake() int64 {
 	h := c.stats().Handshake
 	if h.IsZero() {
-		return -1
+		return 0
 	}
-	return int64(time.Since(h) / time.Second)
+	return h.UnixNano()
 }
 
 func (c *ClientTunnel) stats() vpnclient.Stats {

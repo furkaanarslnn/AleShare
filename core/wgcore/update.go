@@ -302,7 +302,15 @@ func (u *updates) receiveControl(w http.ResponseWriter, r *http.Request, compute
 		http.Error(w, "busy", http.StatusTooManyRequests)
 		return
 	}
-	u.controls = append(u.controls, string(data))
+	// Queued as what was just checked, written anew, never as it came: the app reads the queue line by line. A body
+	// with line breaks and a key given several times passed the check above by its last value, while one of its
+	// lines was a change of its own, which a guest or a tablet could give itself more rights with.
+	line, err := json.Marshal(obj)
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	u.controls = append(u.controls, string(line))
 	w.WriteHeader(http.StatusOK)
 }
 

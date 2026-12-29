@@ -98,14 +98,18 @@ object Controls {
 
   /**
    * Why a device is paused: [Pause.Manual] by the user, [Pause.Limit] until midnight, [Pause.Quiet] during its
-   * quiet hours, or not at all.
+   * quiet hours, or not at all. A daily limit is one of mobile data: while the phone shares its Wi-Fi it pauses
+   * nobody, and a device that used its limit up earlier today goes on until mobile data is shared again.
    */
   enum class Pause { None, Manual, Limit, Quiet }
 
   fun pause(context: Context, name: String, now: LocalDateTime = LocalDateTime.now()): Pause {
     val p = prefs(context)
-    return pauseOf(p.getString(DEVICE_PAUSED + name, null), quietHours(context, name), p.getString(DEVICE_QUIET_SKIP + name, null), now)
+    return pauseOf(p.getString(DEVICE_PAUSED + name, null), quietHours(context, name), p.getString(DEVICE_QUIET_SKIP + name, null), now, limits = limitsCount())
   }
+
+  /** Whether the devices' daily limits hold now: always, but for a phone that shares its Wi-Fi at the moment. */
+  private fun limitsCount(): Boolean = GatewayState.state.value.let { !((it.running || it.starting) && it.source == Source.Wifi) }
 
   /**
    * Pauses a device by hand, or resumes it: its own pause, a used-up limit (for the rest of the day) and quiet hours
@@ -119,7 +123,8 @@ object Controls {
         putString(DEVICE_PAUSED + name, "manual")
       } else {
         if (p.getString(DEVICE_PAUSED + name, null) == now.toLocalDate().toString()) {
-          putString(DEVICE_PAUSED + name, FREE + now.toLocalDate())
+          // Over Wi-Fi the limit is not what holds the device: it stays used up for the mobile data of today.
+          if (limitsCount()) putString(DEVICE_PAUSED + name, FREE + now.toLocalDate())
         } else {
           remove(DEVICE_PAUSED + name)
         }
@@ -170,7 +175,7 @@ object Controls {
         p.edit().remove(DEVICE_PAUSED + name).apply()
       }
       val limit = deviceLimitMb(context, name) * 1024 * 1024
-      if (p.getString(DEVICE_PAUSED + name, null) == null && overLimit(usedToday[name] ?: 0, limit)) {
+      if (limitsCount() && p.getString(DEVICE_PAUSED + name, null) == null && overLimit(usedToday[name] ?: 0, limit)) {
         p.edit().putString(DEVICE_PAUSED + name, today).apply()
         stopped += name
       }
@@ -317,14 +322,14 @@ internal fun overLimit(used: Long, limit: Long): Boolean = limit > 0 && used >= 
 
 /**
  * Why a device is paused, from what is stored about it: [stored] is its pause mark (see Controls), [skip] the day
- * whose quiet hours the user lifted.
+ * whose quiet hours the user lifted, [limits] whether daily limits hold now (not while Wi-Fi is shared).
  */
-internal fun pauseOf(stored: String?, quiet: QuietHours?, skip: String?, now: LocalDateTime): Controls.Pause =
+internal fun pauseOf(stored: String?, quiet: QuietHours?, skip: String?, now: LocalDateTime, limits: Boolean = true): Controls.Pause =
   when {
     stored == "manual" -> Controls.Pause.Manual
-    stored == now.toLocalDate().toString() -> Controls.Pause.Limit
+    limits && stored == now.toLocalDate().toString() -> Controls.Pause.Limit
     quiet != null && quiet.contains(now) && quiet.startOf(now).toString() != skip -> Controls.Pause.Quiet
-    else -> Controls.Pause.None // no mark, a lifted limit, or a mark of an earlier day
+    else -> Controls.Pause.None // no mark, a limit that is lifted or does not hold now, or a mark of an earlier day
   }
 
 /** Hours without internet, [from] to [to] in minutes of the day; past midnight when [to] comes before [from]. */
