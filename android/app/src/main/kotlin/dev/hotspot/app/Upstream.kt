@@ -9,6 +9,7 @@ import android.net.NetworkRequest
 import android.os.ParcelFileDescriptor
 import dev.hotspot.wgcore.Protector
 import java.net.Inet4Address
+import java.net.InetAddress
 
 /**
  * Where the shared internet comes from: the phone's mobile data, or the Wi-Fi network the phone is connected to
@@ -48,13 +49,23 @@ fun sourceUsable(context: Context): Boolean = sourceProblem(sourcePreference(con
  * Keeps the network of [source] requested while the gateway runs, and tells the screen whether it is there. A
  * Wi-Fi network that still waits for its sign-in page (hotels, cafés) is reported as such: the devices get no
  * internet before the page is done on the phone.
+ *
+ * [tellLocal] is told the networks around the phone on the Wi-Fi it shares (see [localNetworks]), again whenever
+ * they change: the devices are kept out of them.
  */
-class UpstreamNetwork(context: Context, val source: Source) {
+class UpstreamNetwork(context: Context, val source: Source, private val tellLocal: (String) -> Unit) {
   private val connectivity = context.getSystemService(ConnectivityManager::class.java)
 
   @Volatile
   var network: Network? = null
     private set
+
+  /** The Wi-Fi whose surroundings [tellLocal] was told: before that no socket goes out on it. */
+  @Volatile
+  private var known: Network? = null
+
+  /** Whether sockets may use [network] now. */
+  val ready: Boolean get() = source == Source.Mobile || (known != null && known == network)
 
   private val callback = object : ConnectivityManager.NetworkCallback() {
     override fun onAvailable(network: Network) {
@@ -70,6 +81,16 @@ class UpstreamNetwork(context: Context, val source: Source) {
 
     override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
       if (this@UpstreamNetwork.network != network) return
+      // Android calls this right after onAvailable, and again when an address or a route comes or goes.
+      if (source == Source.Wifi) {
+        tellLocal(
+          localNetworks(
+            link.linkAddresses.map { it.address to it.prefixLength },
+            link.routes.map { it.destination.address to it.destination.prefixLength },
+          )
+        )
+        known = network
+      }
       val clash = link.linkAddresses.any { a -> (a.address as? Inet4Address)?.let { clashesWithOwnNetwork(it.address) } == true }
       GatewayState.update { if (it.clash == clash) it else it.copy(clash = clash) }
     }
@@ -103,8 +124,22 @@ class UpstreamNetwork(context: Context, val source: Source) {
       // never registered
     }
     network = null
+    known = null
   }
 }
+
+/**
+ * The networks around the phone on a Wi-Fi, one per line as the core takes them ("2001:db8:1:2::/64"): those its
+ * own [addresses] lie in and those it has a route of its own to; the default route (length 0) is the internet's.
+ * Private addresses are closed to the devices anyway, but IPv6 gives everything at home a public one.
+ */
+internal fun localNetworks(addresses: List<Pair<InetAddress, Int>>, routes: List<Pair<InetAddress, Int>>): String =
+  (addresses + routes)
+    .filter { (_, length) -> length > 0 }
+    // A link-local address carries the name of its interface ("fe80::1%wlan0"), which is no part of the network.
+    .map { (address, length) -> "${address.hostAddress.orEmpty().substringBefore('%')}/$length" }
+    .distinct()
+    .joinToString("\n")
 
 /**
  * Whether an IPv4 address of the phone's Wi-Fi lies in 192.168.49.0/24, the app's own network: the phone is joined
@@ -120,7 +155,7 @@ internal fun clashesWithOwnNetwork(a: ByteArray): Boolean =
 class UpstreamProtector(private val upstream: UpstreamNetwork) : Protector {
   override fun protect(fd: Long): Boolean {
     val network = upstream.network ?: return false
-    if (GatewayState.state.value.clash) return false
+    if (!upstream.ready || GatewayState.state.value.clash) return false
     return try {
       // fromFd duplicates the descriptor; the socket option set on it applies to the original socket.
       ParcelFileDescriptor.fromFd(fd.toInt()).use { network.bindSocket(it.fileDescriptor) }

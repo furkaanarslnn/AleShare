@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
 
     enableEdgeToEdge()
     // A tapped join link starts the app; the screen asks the user about it, nothing happens before that.
-    if (savedInstanceState == null) offerLink(intent)
+    if (savedInstanceState == null) take(intent)
     // A connection the user left on, whose process Android ended meanwhile, comes back when the app is opened.
     if (ClientState.state.value.phase == ClientPhase.Idle && ClientService.wanted(this) &&
       ClientStore.load(this) != null && VpnService.prepare(this) == null
@@ -35,10 +35,13 @@ class MainActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    offerLink(intent)
+    take(intent)
   }
 
-  private fun offerLink(intent: Intent?) {
-    if (intent?.action == Intent.ACTION_VIEW) JoinInbox.offer(intent.dataString)
+  private fun take(intent: Intent?) {
+    when (intent?.action) {
+      Intent.ACTION_VIEW -> JoinInbox.offer(intent.dataString)
+      OnlineUpdate.ACTION_SHOW -> OnlineUpdate.ask()
+    }
   }
 }

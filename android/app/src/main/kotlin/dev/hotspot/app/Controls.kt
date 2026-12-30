@@ -304,7 +304,8 @@ object Controls {
     if (Build.VERSION.SDK_INT < 29) return "" to -1
     val strength = runCatching { context.getSystemService(TelephonyManager::class.java)?.signalStrength }.getOrNull() ?: return "" to -1
     val cells = strength.cellSignalStrengths
-    val network = when {
+    // The status bar's own word first (see MobileNetwork); what the cells say where Android does not tell it.
+    val network = MobileNetwork.generation ?: when {
       cells.any { it is CellSignalStrengthNr } -> "5G"
       cells.any { it is CellSignalStrengthLte } -> "4G"
       cells.isNotEmpty() -> "3G"

@@ -478,6 +478,16 @@ fun MainScreen() {
       )
     }
   }
+  // Where a newer release is offered: one page, the one this device is used from.
+  val updateTab =
+    if (OnlineUpdate.onConnectPage(hasSim = simCard, joined = savedJoin != null, sharing = state.running || state.starting)) Tab.Connect else Tab.Share
+  val updateAsked by OnlineUpdate.asked.collectAsStateWithLifecycle()
+  LaunchedEffect(updateAsked) {
+    if (updateAsked) {
+      tab = updateTab
+      OnlineUpdate.askDone()
+    }
+  }
   // Four sections and a bar to move between them; each section keeps its own scroll position while open.
   val scroll = rememberSaveable(tab, saver = ScrollState.Saver) { ScrollState(0) }
   Scaffold(
@@ -512,7 +522,7 @@ fun MainScreen() {
                 )
               }
             }
-            OnlineUpdateBanner(alreadyHere = state.pendingApp?.code)
+            if (updateTab == Tab.Share) OnlineUpdateBanner(alreadyHere = state.pendingApp?.code)
             Box(modifier = Modifier.padding(bottom = 12.dp)) {
               SharePanel(
                 state,
@@ -594,7 +604,7 @@ fun MainScreen() {
               onSplit = {
                 splitTls = it
                 setSplitPreference(context, it)
-                core.setSplitTLS(it) // at once for the connections that start from now on, running or not
+                core.setSplitTLS(it) // at once, running or not; off also ends the connections it opened
               },
               guard = guard,
               onGuard = {
@@ -611,6 +621,8 @@ fun MainScreen() {
                 Controls.setBand5(context, it)
               },
               locked = clientMode,
+              updatePage = updateTab.label,
+              onUpdateFound = { if (tab == Tab.Settings) tab = updateTab }, // unless the user went elsewhere meanwhile
             )
             Footer()
           }
@@ -627,7 +639,7 @@ fun MainScreen() {
                 onAction = { requestIgnoreBattery(context) },
               )
             }
-            OnlineUpdateBanner(alreadyHere = null)
+            if (updateTab == Tab.Connect) OnlineUpdateBanner(alreadyHere = null)
             ClientPanels(
               saved = savedJoin,
               state = client,
@@ -1025,6 +1037,8 @@ private fun SettingsContent(
   bandLocked: Boolean,
   onBand5: (Boolean) -> Unit,
   locked: Boolean,
+  updatePage: String,
+  onUpdateFound: () -> Unit,
 ) {
   // A device that joined another phone does not share: what only sharing uses is locked until it stops.
   if (locked) {
@@ -1104,10 +1118,11 @@ private fun SettingsContent(
               !answered && ClientState.state.value.phase != ClientPhase.Idle ->
                 "Bu cihaz internetini başka bir telefondan alırken GitHub'a kendisi bakamaz. Yeni sürüm, paylaşan telefon güncellenince ondan gelir."
               !answered -> "GitHub'a ulaşılamadı. İnternet bağlantına bak."
-              offer != null -> "AleShare ${offer.name} yayımlandı. Paylaş sekmesinden indirebilirsin."
+              offer != null -> "AleShare ${offer.name} yayımlandı. $updatePage sekmesinden indirebilirsin."
               else -> "AleShare güncel."
             }
             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+            if (answered && offer != null) onUpdateFound()
           }
         }
       },

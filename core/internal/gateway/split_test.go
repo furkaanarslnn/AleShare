@@ -179,3 +179,18 @@ func TestSplitConnCloseWrite(t *testing.T) {
 		t.Fatalf("close: %v, closed %v", err, rec.closed)
 	}
 }
+
+// A flow that was opened while the splitting was on but writes only after it was switched off goes out whole, and
+// is not taken for one that began in pieces.
+func TestSplitConnAsksAgainAtTheFirstWrite(t *testing.T) {
+	hello := clientHello(t, "example.com")
+	var count atomic.Int64
+	rec := &recorder{}
+	c := &splitConn{Conn: rec, on: func() bool { return false }, count: &count}
+	if n, err := c.Write(hello); err != nil || n != len(hello) {
+		t.Fatalf("wrote %d of %d, %v", n, len(hello), err)
+	}
+	if len(rec.writes) != 1 || count.Load() != 0 || c.split.Load() {
+		t.Fatalf("%d writes, counted %d, marked %v", len(rec.writes), count.Load(), c.split.Load())
+	}
+}

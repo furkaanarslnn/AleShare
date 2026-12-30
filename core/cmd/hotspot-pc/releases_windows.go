@@ -40,18 +40,7 @@ func saveReleases(s releaseState) {
 // release, so the release is read out of the file; older builds wrote it into the name.
 func keepSiblingAPK(program string) {
 	s := loadReleases()
-	dir := filepath.Dir(program)
-	entries, _ := os.ReadDir(dir)
-	best, bestPath := s.APK, ""
-	for _, e := range entries {
-		n := apkRelease(e.Name())
-		if publishedAPK.MatchString(e.Name()) {
-			n = release.APKCode(filepath.Join(dir, e.Name()))
-		}
-		if n > best {
-			best, bestPath = n, filepath.Join(dir, e.Name())
-		}
-	}
+	bestPath, best := siblingAPK(program, s.APK)
 	if bestPath == "" {
 		return
 	}
@@ -62,6 +51,22 @@ func keepSiblingAPK(program string) {
 	s.APK = best
 	saveReleases(s)
 	logf("APK %s saklandı (telefonlara verilmek üzere)", release.Name(best))
+}
+
+// siblingAPK finds the newest APK beside program that is a newer release than the one numbered than ("" when none is).
+func siblingAPK(program string, than int) (path string, code int) {
+	dir := filepath.Dir(program)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		n := apkRelease(e.Name())
+		if publishedAPK.MatchString(e.Name()) {
+			n = release.APKCode(filepath.Join(dir, e.Name()))
+		}
+		if n > max(than, code) {
+			path, code = filepath.Join(dir, e.Name()), n
+		}
+	}
+	return path, code
 }
 
 // nameOf is what the phone calls a release it told of; a phone that gave no name leaves it to the number.

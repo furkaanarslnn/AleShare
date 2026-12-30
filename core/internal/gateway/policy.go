@@ -63,19 +63,21 @@ func (g *Gateway) paused(client netip.Addr) bool {
 	return g.opts.Paused != nil && g.opts.Paused(client)
 }
 
-// flowSet knows the flows under way per client, to end them when the client is paused.
+// flowSet knows the flows under way per client, to end them when the client is paused or the splitting is switched
+// off.
 type flowSet struct {
 	mu sync.Mutex
 	m  map[netip.Addr]map[*flow]struct{}
 	n  int // flows of all clients
 }
 
-// flow is one flow under way: how to end it, whether it is UDP, and when it last carried something (UnixNano,
-// written by the relay as data passes).
+// flow is one flow under way: how to end it, whether it is UDP, when it last carried something (UnixNano, written
+// by the relay as data passes), and whether it began in pieces (nil: it could not have; see splitConn).
 type flow struct {
 	stop   func()
 	udp    bool
 	active *atomic.Int64
+	split  *atomic.Bool
 }
 
 // victimLocked takes out of the set the flow that must make room for a new flow of client: when client holds as
@@ -180,6 +182,24 @@ func (f *flowSet) cut(client netip.Addr) int {
 	var stops []func()
 	for fl := range f.m[client] {
 		stops = append(stops, fl.stop)
+	}
+	f.mu.Unlock()
+	for _, stop := range stops {
+		stop()
+	}
+	return len(stops)
+}
+
+// cutSplit ends every flow that began in pieces, whoever's it is, and returns how many there were.
+func (f *flowSet) cutSplit() int {
+	f.mu.Lock()
+	var stops []func()
+	for _, flows := range f.m {
+		for fl := range flows {
+			if fl.split != nil && fl.split.Load() {
+				stops = append(stops, fl.stop)
+			}
+		}
 	}
 	f.mu.Unlock()
 	for _, stop := range stops {

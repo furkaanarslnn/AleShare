@@ -16,8 +16,10 @@ var splitPause = time.Millisecond
 // every flow that does not start with a handshake, goes through unchanged.
 type splitConn struct {
 	net.Conn
+	on    func() bool   // whether the splitting is still on when the first write comes; nil means yes
 	count *atomic.Int64 // flows that were split
 	done  bool          // the first write has been seen; only the pump from the client to the internet writes
+	split atomic.Bool   // the flow began in pieces; read by flowSet.cutSplit
 }
 
 // Unwrap gives the connection underneath (see abort).
@@ -30,6 +32,13 @@ func (c *splitConn) Write(b []byte) (int, error) {
 	c.done = true
 	cuts := splitPoints(b)
 	if len(cuts) == 0 {
+		return c.Conn.Write(b)
+	}
+	// Marked before the switch is looked at: a flow that begins while the splitting is being switched off either
+	// sees that here or is seen by cutSplit.
+	c.split.Store(true)
+	if c.on != nil && !c.on() {
+		c.split.Store(false)
 		return c.Conn.Write(b)
 	}
 	c.count.Add(1)
@@ -113,3 +122,8 @@ func serverName(b []byte) (start, end int, ok bool) {
 	}
 	return 0, 0, false
 }
+
+// CutSplit ends the flows under way that began in pieces and returns how many. Call it once Options.Split says no:
+// a site opened through the splitting would otherwise go on over the connection it has, which browsers keep for
+// hours, as if the splitting were still on.
+func (g *Gateway) CutSplit() int { return g.flows.cutSplit() }

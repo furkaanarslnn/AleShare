@@ -142,6 +142,9 @@ func (s *Server) Stats() gateway.Stats { return s.gw.Stats() }
 // CutClient ends the flows under way of the client with this tunnel address (see gateway.Options.Paused).
 func (s *Server) CutClient(client netip.Addr) int { return s.gw.CutClient(client) }
 
+// CutSplit ends the flows that began in pieces (see gateway.Gateway.CutSplit).
+func (s *Server) CutSplit() int { return s.gw.CutSplit() }
+
 // ClientBytes returns, per client address, the bytes its flows moved to and from the internet (see
 // gateway.Gateway.ClientBytes).
 func (s *Server) ClientBytes() map[netip.Addr]int64 { return s.gw.ClientBytes() }

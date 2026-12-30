@@ -170,10 +170,13 @@ class GatewayService : Service() {
 
   /** The network is there: bring the core up. */
   private fun begin(port: Int, wifi: WifiCredentials, source: Source) {
-    val net = UpstreamNetwork(this, source).also { it.start() }
-    upstream = net
     try {
       val core = CoreHolder.get(this)
+      core.setLocalNetworks("") // those of the last run; the network of this one tells its own
+      val net = UpstreamNetwork(this, source) { core.setLocalNetworks(it) }
+      upstream = net
+      net.start()
+      if (source == Source.Mobile) MobileNetwork.start(this)
       core.setSplitTLS(splitPreference(this)) // before the first connection, not after it
       // Guests whose time ran out while sharing was off do not get in again.
       val expired = Guests.over(this)
@@ -457,6 +460,7 @@ class GatewayService : Service() {
     CoreHolder.peek()?.stop()
     upstream?.stop()
     upstream = null
+    MobileNetwork.stop(this)
     credentials?.let { group?.remove(it) }
     group = null
     credentials = null

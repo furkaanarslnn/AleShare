@@ -373,6 +373,7 @@ func (g *window) upgradeNow() error {
 		return errors.New("Başka bir işlem sürüyor.")
 	}
 	go func() {
+		handOverAPK(self, info.Code) // first: the service restarts with the program and then finds it there
 		err := installViaWatcher(data)
 		g.busy.Store(false)
 		if errors.Is(err, errNoWatcher) {

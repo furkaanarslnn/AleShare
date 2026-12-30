@@ -195,8 +195,9 @@ func lockReconcile() func() {
 	return func() {}
 }
 
-// wlanStates sums up the Wi-Fi adapters' connection states; it changes when one connects or disconnects. It asks
-// the WLAN service directly: cheap enough for every few seconds, unlike netsh.
+// wlanStates sums up the Wi-Fi adapters' connection states and gateways; it changes when one connects, disconnects,
+// or goes from one network straight to another. That last one takes under a second, so that two looks may both find
+// "connected": only the gateway tells. It asks Windows directly: cheap enough for every few seconds, unlike netsh.
 func wlanStates() string {
 	var b strings.Builder
 	_ = wlanInterfaces(func(_ windows.Handle, list []wlanInterfaceInfo) {
@@ -204,8 +205,30 @@ func wlanStates() string {
 			fmt.Fprintf(&b, "%v=%d;", i.guid, i.state)
 		}
 	})
+	eachAdapter(func(a *windows.IpAdapterAddresses) bool {
+		if a.IfType == windows.IF_TYPE_IEEE80211 {
+			for g := a.FirstGatewayAddress; g != nil; g = g.Next {
+				fmt.Fprintf(&b, "%d>%v;", a.IfIndex, g.Address.IP())
+			}
+		}
+		return true
+	})
 	return b.String()
 }
+
+// wifiBusy reports whether a Wi-Fi adapter is joining a network right now.
+func wifiBusy() (busy bool) {
+	_ = wlanInterfaces(func(_ windows.Handle, list []wlanInterfaceInfo) {
+		for _, i := range list {
+			busy = busy || joiningState(i.state)
+		}
+	})
+	return busy
+}
+
+// joiningState tells which values of WLAN_INTERFACE_STATE are a join under way: associating, discovering,
+// authenticating.
+func joiningState(state uint32) bool { return state >= 5 && state <= 7 }
 
 // wlanInterfaces hands fn the Wi-Fi adapters, with an open WLAN handle.
 func wlanInterfaces(fn func(windows.Handle, []wlanInterfaceInfo)) error {

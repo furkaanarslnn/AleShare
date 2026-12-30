@@ -45,3 +45,34 @@ func TestAllowed(t *testing.T) {
 		}
 	}
 }
+
+// The network the phone is on is no internet either, though its addresses look like it: IPv6 gives every device at
+// home a public address, and some sites (campuses) do so with IPv4. The neighbours of such a network stay reachable.
+func TestAllowedKeepsOutOfThePhonesNetwork(t *testing.T) {
+	home := []netip.Prefix{netip.MustParsePrefix("2001:db8:1:2::/64"), netip.MustParsePrefix("203.0.113.0/24")}
+	local := func(a netip.Addr) bool {
+		for _, p := range home {
+			if p.Contains(a) {
+				return true
+			}
+		}
+		return false
+	}
+	for addr, want := range map[string]bool{
+		"2001:db8:1:2::50":     false,
+		"203.0.113.7":          false,
+		"64:ff9b::cb00:7107":   false, // 203.0.113.7 through NAT64
+		"2001:db8:1:3::50":     true,
+		"203.0.114.7":          true,
+		"1.1.1.1":              true,
+		"2606:4700:4700::1111": true,
+	} {
+		a := netip.MustParseAddr(addr)
+		if got := (&Gateway{opts: Options{Local: local}}).allowed(a); got != want {
+			t.Errorf("%s: %v", addr, got)
+		}
+		if !(&Gateway{opts: Options{Local: local, AllowLAN: true}}).allowed(a) {
+			t.Errorf("%s with the LAN allowed: refused", addr)
+		}
+	}
+}

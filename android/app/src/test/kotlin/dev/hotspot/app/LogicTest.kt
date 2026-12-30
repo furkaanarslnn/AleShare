@@ -456,6 +456,21 @@ class LogicTest {
     assertFalse("a home network", clashesWithOwnNetwork(byteArrayOf(192.toByte(), 168.toByte(), 1, 23)))
   }
 
+  /** The networks around the phone, as the core takes them: no default route, no interface names, each once. */
+  @Test
+  fun networksAroundThePhone() {
+    fun at(address: String, length: Int) = java.net.InetAddress.getByName(address) to length
+    val wlan = java.net.Inet6Address.getByAddress(null, java.net.InetAddress.getByName("fe80::1").address, 7) to 64
+    assertEquals(
+      "192.168.1.23/24\nfe80:0:0:0:0:0:0:1/64\n2001:db8:1:2:0:0:0:23/64\n2001:db8:1:2:0:0:0:0/64",
+      localNetworks(
+        listOf(at("192.168.1.23", 24), wlan, at("2001:db8:1:2::23", 64)),
+        listOf(at("0.0.0.0", 0), at("::", 0), at("2001:db8:1:2::", 64), at("2001:db8:1:2::", 64)),
+      ),
+    )
+    assertEquals("", localNetworks(emptyList(), listOf(at("0.0.0.0", 0))))
+  }
+
   /** Today's breakdown: the biggest users first, the rest as one; a quiet device is left out. */
   @Test
   fun todaysDataIsBrokenDownByDevice() {
@@ -516,5 +531,32 @@ class LogicTest {
     assertEquals(5745, sharedChannel(5745, band5 = true))
     assertNull("a radar (DFS) channel", sharedChannel(5500, band5 = true))
     assertNull("not connected", sharedChannel(-1, band5 = true))
+  }
+
+  /** A phone on 5G beside 4G is on 5G for its user, as in its status bar, also while the 5G cell rests. */
+  @Test
+  fun theMobileNetworkIsNamedAsInTheStatusBar() {
+    val lte = 13
+    val nr = 20
+    assertEquals("4G", generationOf(lte, 0))
+    assertEquals("4G+ is still 4G", "4G", generationOf(lte, 1))
+    assertEquals("4G+ is still 4G", "4G", generationOf(lte, 2))
+    assertEquals("5G beside 4G", "5G", generationOf(lte, 3))
+    assertEquals("5G beside 4G, the fast kind", "5G", generationOf(lte, 4))
+    assertEquals("5G+ beside 4G", "5G", generationOf(lte, 5))
+    assertEquals("5G on its own", "5G", generationOf(nr, 0))
+    assertNull("not known: the signals decide", generationOf(0, 0))
+    assertNull("an older network: the signals decide", generationOf(15, 0))
+  }
+
+  /** A newer release is offered on Paylaş where the device can share, on Bağlan where it only uses another phone. */
+  @Test
+  fun aNewerReleaseIsOfferedOnThePageTheDeviceIsUsedFrom() {
+    assertFalse("a phone", OnlineUpdate.onConnectPage(hasSim = true, joined = false, sharing = false))
+    assertFalse("a phone that shares", OnlineUpdate.onConnectPage(hasSim = true, joined = false, sharing = true))
+    assertFalse("a phone that also joined another one", OnlineUpdate.onConnectPage(hasSim = true, joined = true, sharing = false))
+    assertTrue("a tablet that joined a phone", OnlineUpdate.onConnectPage(hasSim = false, joined = true, sharing = false))
+    assertFalse("a tablet that shares its Wi-Fi now", OnlineUpdate.onConnectPage(hasSim = false, joined = true, sharing = true))
+    assertFalse("a tablet that joined nothing yet", OnlineUpdate.onConnectPage(hasSim = false, joined = false, sharing = false))
   }
 }

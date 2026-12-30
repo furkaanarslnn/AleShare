@@ -110,6 +110,7 @@ type Core struct {
 	wifiConn net.PacketConn
 	rxSeen   map[wgkey.Key]rxSeen // see ActivePeers
 	split    atomic.Bool          // see SetSplitTLS
+	local    localNetworks        // see SetLocalNetworks
 	// ownNetworkOff: sharing runs without the app's own network (the system's hotspot, set up by hand); its
 	// devices are on another network than Wi-Fi Direct's (see acceptLocal).
 	ownNetworkOff atomic.Bool
@@ -360,6 +361,7 @@ func (c *Core) Start(port int, protector Protector) error {
 			IPv6:     probe.up,
 			Split:    c.split.Load,
 			AllowLAN: c.allowLAN,
+			Local:    c.local.contains,
 			// A computer whose tunnel is up asks here: its firewall lets nothing else out.
 			Services:    map[uint16]func([]byte) []byte{wifiinfo.Port: c.wifi.Answer},
 			TCPServices: tcpServices,
@@ -397,11 +399,23 @@ func randomToken() string {
 	return hex.EncodeToString(b)
 }
 
-// SetSplitTLS switches the splitting of the first bytes of TLS handshakes on the way to the internet. It takes
-// effect for the connections that start after the call, while sharing runs or later, and costs nothing while off.
+// SetSplitTLS switches the splitting of the first bytes of TLS handshakes on the way to the internet, while sharing
+// runs or before it starts. On, it takes effect for the connections that start after the call: a site that did not
+// open is tried again anyway. Off, it also ends the connections that began in pieces, or the sites opened that way
+// would go on for as long as the browser keeps its connection; others are left alone. It costs nothing while off.
 // Off by default: it helps against operators whose filters read the site's name from the first segment, and
 // changes how every secure connection starts.
-func (c *Core) SetSplitTLS(on bool) { c.split.Store(on) }
+func (c *Core) SetSplitTLS(on bool) {
+	if was := c.split.Swap(on); !was || on {
+		return
+	}
+	c.mu.Lock()
+	srv := c.srv
+	c.mu.Unlock()
+	if srv != nil {
+		srv.CutSplit()
+	}
+}
 
 // SplitTLS reports whether the splitting is on.
 func (c *Core) SplitTLS() bool { return c.split.Load() }

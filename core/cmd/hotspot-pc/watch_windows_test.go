@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestReconcileRunsOneAtATime(t *testing.T) {
@@ -76,5 +78,35 @@ func TestConnectProfileRefused(t *testing.T) {
 	}
 	if err := connectProfile("a\x00b"); err == nil {
 		t.Fatal("a name with a zero in it was accepted")
+	}
+}
+
+// While Windows joins a network nobody else may ask for one: that would cut the join off.
+func TestJoiningState(t *testing.T) {
+	// WLAN_INTERFACE_STATE: not ready, connected, ad hoc, disconnecting, disconnected, associating, discovering,
+	// authenticating.
+	for state, want := range []bool{false, false, false, false, false, true, true, true, false} {
+		if got := joiningState(uint32(state)); got != want {
+			t.Errorf("state %d: %v", state, got)
+		}
+	}
+}
+
+// The gateways the watcher looks at are the ones isGateway finds.
+func TestGatewaysAreFoundAgain(t *testing.T) {
+	var gateways []string
+	eachAdapter(func(a *windows.IpAdapterAddresses) bool {
+		for g := a.FirstGatewayAddress; g != nil; g = g.Next {
+			gateways = append(gateways, g.Address.IP().String())
+		}
+		return true
+	})
+	for _, g := range gateways {
+		if !isGateway(g) {
+			t.Errorf("gateway %s is not found", g)
+		}
+	}
+	if isGateway("192.0.2.1") || isGateway("") {
+		t.Error("a gateway that is not there was found")
 	}
 }

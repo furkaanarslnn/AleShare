@@ -738,11 +738,22 @@ func networkNames() []netEntry {
 }
 
 // isGateway reports whether a connected adapter of this computer has ip as its gateway.
-func isGateway(ip string) bool {
+func isGateway(ip string) (found bool) {
 	want := net.ParseIP(ip)
 	if want == nil {
 		return false
 	}
+	eachAdapter(func(a *windows.IpAdapterAddresses) bool {
+		for g := a.FirstGatewayAddress; g != nil; g = g.Next {
+			found = found || g.Address.IP().Equal(want)
+		}
+		return !found
+	})
+	return found
+}
+
+// eachAdapter hands fn the connected adapters with their IPv4 gateways, until fn returns false.
+func eachAdapter(fn func(*windows.IpAdapterAddresses) bool) {
 	size := uint32(16 << 10)
 	for range 3 { // the list may grow between two calls
 		buf := make([]uint64, size/8+1) // aligned for the structures in it
@@ -752,21 +763,15 @@ func isGateway(ip string) bool {
 			continue
 		}
 		if err != nil {
-			return false
+			return
 		}
 		for a := first; a != nil; a = a.Next {
-			if a.OperStatus != windows.IfOperStatusUp {
-				continue
-			}
-			for g := a.FirstGatewayAddress; g != nil; g = g.Next {
-				if g.Address.IP().Equal(want) {
-					return true
-				}
+			if a.OperStatus == windows.IfOperStatusUp && !fn(a) {
+				return
 			}
 		}
-		return false
+		return
 	}
-	return false
 }
 
 // joinPhoneNetwork connects to the phone's network if it is in range. Windows rescans only every few
@@ -794,6 +799,7 @@ func joinPhoneNetwork(set settings) {
 	}
 	_ = scanWifi()
 	time.Sleep(4 * time.Second) // the scan answers asynchronously
+	letJoin()
 	// Windows may have joined by itself meanwhile (a profile that connects automatically): asking again would
 	// only drop that connection and make a new one.
 	ssids := currentSSIDs()
@@ -838,6 +844,10 @@ func joinPhoneNetwork(set settings) {
 	}
 }
 
+// letJoin waits a little while Windows is joining a network, whoever asked for it: asking for one now would cut that
+// off, and it may well be the phone's.
+func letJoin() { waitFor(10*time.Second, func() bool { return !wifiBusy() }) }
+
 // joinNetwork asks Windows to join a network it has a profile for. netsh goes first: it refuses a network that is out
 // of range without dropping the current one. With Windows' location setting off it refuses every network, because it
 // may not look; then Windows is asked directly (see connectProfile).
@@ -860,6 +870,7 @@ func joinNow(set settings) (joined bool, hint string) {
 	}
 	defer joining.Store(false)
 	there := func() bool { return onPhone(set, false) }
+	letJoin()
 	if there() {
 		return true, ""
 	}
@@ -928,11 +939,15 @@ func windowsMovedOn(set settings) (wlanDisconnect, bool) {
 // bringBack returns to the phone's network after Windows left it by itself, whether or not the automatic switch is
 // on: the user (or the switch) had put this computer there. Once in bringBackEvery at most, so that a Windows that
 // insists wins instead of the two taking turns.
-func bringBack(d wlanDisconnect) {
+func bringBack(set settings, d wlanDisconnect) {
 	h := loadHealth()
 	now := time.Now()
 	if now.Sub(h.BroughtBack) < bringBackEvery {
 		return
+	}
+	letJoin()
+	if onPhone(set, false) {
+		return // Windows or the user was quicker: joining again would only drop that connection
 	}
 	h.BroughtBack = now
 	saveHealth(h)
@@ -1042,7 +1057,8 @@ func cmdReconcile() error {
 	}
 	defer lockReconcile()()
 	if inService {
-		takeRequest(versionCode(version)) // a release the window handed over (see request_windows.go)
+		takeAPK(versionCode(version)) // what the window handed over (see request_windows.go)
+		takeRequest(versionCode(version))
 	}
 	set, err := loadSettings()
 	if err != nil {
@@ -1067,7 +1083,7 @@ func cmdReconcile() error {
 			h := loadHealth()
 			noteLeaving(&h, set)
 			if d, moved := windowsMovedOn(set); moved {
-				bringBack(d) // and no automatic joining meanwhile: Windows would only leave again
+				bringBack(set, d) // and no automatic joining meanwhile: Windows would only leave again
 			} else if set.AutoJoin {
 				joinPhoneNetwork(set)
 			}
@@ -1123,7 +1139,12 @@ func cmdReconcile() error {
 		h = health{BroughtBack: h.BroughtBack, Answers: h.Answers, LeaveSeen: h.LeaveSeen} // the rest starts afresh on the next visit
 		saveHealth(h)
 		noteLeaving(&h, set)
-		return stopTunnel()
+		err := stopTunnel()
+		// Back at once: the next look is a minute away, and there is no internet until then.
+		if d, moved := windowsMovedOn(set); moved {
+			bringBack(set, d)
+		}
+		return err
 	case want && running:
 		// On the phone's network with the tunnel up: is the phone really answering? If the app
 		// died while its Wi-Fi group stayed, the tunnel would block this PC's internet for good.

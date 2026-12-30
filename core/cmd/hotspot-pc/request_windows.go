@@ -28,6 +28,7 @@ const maxRequest = 64 << 20
 func inboxDir() string    { return filepath.Join(dataDir(), "inbox") }
 func requestPath() string { return filepath.Join(inboxDir(), "install.request") }
 func resultPath() string  { return filepath.Join(inboxDir(), "install.result") }
+func apkInPath() string   { return filepath.Join(inboxDir(), "install.apk") }
 
 // ensureInbox makes the inbox with its own access list: the system and the administrators may do anything, users
 // may list it and add files, the files they add are theirs, and what the service writes (the result) they may read.
@@ -115,6 +116,61 @@ func takeRequest(own int) {
 	}
 	logf("pencereden %s geldi ve kuruldu (imza doğru)", info.Name)
 	answer(requestResult{Name: info.Name})
+}
+
+const (
+	maxAPK   = 200 << 20 // the largest APK the inbox takes
+	apkStays = time.Hour // how long an APK waits there for the program of its release
+)
+
+// handOverAPK leaves the APK that lies beside program (release code) in the inbox, for the phones; the service keeps
+// it once it runs that release. Best effort: without it the computer is updated all the same.
+func handOverAPK(program string, code int) {
+	path, n := siblingAPK(program, code-1)
+	if n != code {
+		return
+	}
+	part := filepath.Join(inboxDir(), fmt.Sprintf("apk-%d.part", time.Now().UnixNano()))
+	if copyFile(path, part) != nil || os.Rename(part, apkInPath()) != nil {
+		os.Remove(part)
+	}
+}
+
+// takeAPK keeps the APK waiting in the inbox, for the phones, when it belongs to the release that runs here (own): so
+// it is only taken along with a program that carries the release signature, and no user can pass off some file as a
+// newer release. Android checks the APK's own signature. One of a newer release waits for its program, which is
+// about to be installed. Run by the service, in its look (see cmdReconcile).
+func takeAPK(own int) {
+	fi, err := os.Lstat(apkInPath())
+	if err != nil {
+		return
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxAPK {
+		_ = os.Remove(apkInPath())
+		return
+	}
+	// Looked into as a copy where users cannot write: what was checked is what is kept.
+	path := keptAPK() + ".part"
+	defer os.Remove(path)
+	if err := copyFile(apkInPath(), path); err != nil {
+		return // still being written, perhaps
+	}
+	code := release.APKCode(path)
+	if code > own && time.Since(fi.ModTime()) < apkStays {
+		return
+	}
+	_ = os.Remove(apkInPath())
+	s := loadReleases()
+	if code != own || code <= s.APK {
+		return
+	}
+	if err := os.Rename(path, keptAPK()); err != nil {
+		logf("APK saklanamadı: %v", err)
+		return
+	}
+	s.APK = code
+	saveReleases(s)
+	logf("APK %s saklandı (telefonlara verilmek üzere)", release.Name(code))
 }
 
 // errNoWatcher: the service does not run (or the installation is older than the inbox); the caller installs the

@@ -46,6 +46,22 @@ object OnlineUpdate {
   private val _state = MutableStateFlow(State())
   val state: StateFlow<State> = _state.asStateFlow()
 
+  private val _asked = MutableStateFlow(false)
+  /** The user tapped the notification of a newer release: the screen goes to the page that offers it. */
+  val asked: StateFlow<Boolean> = _asked.asStateFlow()
+
+  fun ask() { _asked.value = true }
+  fun askDone() { _asked.value = false }
+
+  /** What the notification of a newer release opens the app with. */
+  const val ACTION_SHOW = "dev.hotspot.app.SHOW_UPDATE"
+
+  /**
+   * Whether the install band belongs on Bağlan, and not on Paylaş: on a device that only uses another phone's
+   * internet, so one with no SIM card ([hasSim]) that joined a phone ([joined]) and is not sharing a Wi-Fi now.
+   */
+  internal fun onConnectPage(hasSim: Boolean, joined: Boolean, sharing: Boolean): Boolean = !hasSim && joined && !sharing
+
   private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "online-update").apply { isDaemon = true } }
   @Volatile private var nextLook = 0L // no need to read the preferences before this
 
@@ -251,7 +267,7 @@ object OnlineUpdate {
         description = "AleShare'in yeni sürümü yayımlanınca ya da bağlı bir cihaz yeni sürümü getirince haber verir."
       }
     )
-    val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).setAction(ACTION_SHOW), PendingIntent.FLAG_IMMUTABLE)
     val n = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_stat_hotspot)
       .setColor(ContextCompat.getColor(context, R.color.accent))

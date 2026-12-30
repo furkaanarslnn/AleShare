@@ -135,7 +135,8 @@ type Options struct {
 	// If both are unset, such queries are dropped.
 	DNSUpstream netip.AddrPort
 	// Split, if it says yes at the time a flow starts, makes that flow send the start of its TLS handshake in pieces
-	// (see splitConn). Nil means no. It is asked once per flow, so switching it costs nothing in between.
+	// (see splitConn). Nil means no. It is asked only as a flow starts; after switching it off, CutSplit ends the
+	// flows that began in pieces.
 	Split func() bool
 	// IPv6 reports whether the host reaches the internet over IPv6. When it says
 	// no, the Resolver's AAAA answers are withheld, so clients use IPv4 at once
@@ -159,7 +160,11 @@ type Options struct {
 	// Limit, if set, returns the limiters a client's traffic to the internet goes through, TCP and UDP alike: its
 	// device's and everyone's, each nil when there is none (see Limiter).
 	Limit func(client netip.Addr) (device, everyone *Limiter)
-	// AllowLAN lets clients reach private address ranges of the host's network.
+	// Local, if set, tells whether an address belongs to a network the host itself is on right now. Such a network
+	// may have addresses that look like the internet's (IPv6 gives every device a public one); they are treated
+	// like the private ranges, see AllowLAN. It is asked for every new flow.
+	Local func(netip.Addr) bool
+	// AllowLAN lets clients reach the host's network: its private address ranges and what Local names.
 	// Off by default: a client must not be able to probe the host's LAN.
 	AllowLAN bool
 	// AllowLoopback lets clients reach the host's loopback. For tests only.
@@ -367,9 +372,15 @@ func (g *Gateway) resolve(dst netip.AddrPort) (netip.AddrPort, bool) {
 // allowed tells whether clients may reach a: the internet yes, the phone itself and the networks around it no. IPv6
 // addresses that carry an IPv4 address for a translator (NAT64) are judged by the address they carry.
 func (g *Gateway) allowed(a netip.Addr) bool {
+	if g.opts.Local != nil && g.opts.Local(a) && !g.opts.AllowLAN {
+		return false
+	}
 	if nat64.Contains(a) {
 		b := a.As16()
 		a = netip.AddrFrom4([4]byte(b[12:]))
+		if g.opts.Local != nil && g.opts.Local(a) && !g.opts.AllowLAN {
+			return false
+		}
 	}
 	for _, p := range innerNets {
 		if p.Contains(a) {
@@ -477,7 +488,7 @@ func (g *Gateway) handleTCP(r *tcp.ForwarderRequest) {
 	}
 	in := &stackConn{TCPConn: gonet.NewTCPConn(&wq, ep), ep: ep}
 	if g.opts.Split != nil && g.opts.Split() {
-		out = &splitConn{Conn: out, count: &g.stats.tcpSplit}
+		out = &splitConn{Conn: out, on: g.opts.Split, count: &g.stats.tcpSplit}
 	}
 
 	g.stats.tcpTotal.Add(1)
@@ -528,7 +539,11 @@ func (g *Gateway) relayTCP(in, out net.Conn, client netip.Addr) {
 	defer closeBoth()
 	var active atomic.Int64 // when the flow last carried something (UnixNano), for flowSet.add
 	active.Store(time.Now().UnixNano())
-	defer g.flows.add(client, &flow{stop: breakBoth, active: &active})()
+	fl := &flow{stop: breakBoth, active: &active}
+	if sc, ok := out.(*splitConn); ok {
+		fl.split = &sc.split
+	}
+	defer g.flows.add(client, fl)()
 	if g.paused(client) {
 		return // paused while the connection was being made: the cut that came with the pause did not see it yet
 	}
