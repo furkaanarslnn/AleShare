@@ -3,11 +3,13 @@ package main
 import (
 	"encoding/json"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"hotspot/core/internal/pairing"
+	"hotspot/core/internal/vpnclient"
 	"hotspot/core/internal/wgkey"
 )
 
@@ -238,7 +240,7 @@ func TestBuildConf(t *testing.T) {
 			MTU: 1420, Port: 51820,
 		},
 	}
-	conf := buildConf(res, "192.168.49.1")
+	conf := buildConf(res, "192.168.49.1", routesGuarded)
 	for _, want := range []string{
 		"PrivateKey = " + res.Private.Base64(),
 		"Address = 10.8.0.2/32, fd42:42:42::2/128",
@@ -254,6 +256,46 @@ func TestBuildConf(t *testing.T) {
 	}
 	if strings.Contains(conf, "PresharedKey") {
 		t.Fatal("no pre-shared key may be configured")
+	}
+}
+
+// An installation from before 1.2.20 gets the routes that keep WireGuard's own firewall away, once, and nothing else of
+// its configuration changes.
+func TestOpenRoutes(t *testing.T) {
+	t.Setenv("ProgramData", t.TempDir())
+	if _, err := openRoutes(); err == nil {
+		t.Error("no error without a configuration")
+	}
+	if err := os.MkdirAll(privateDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res := &pairing.Result{Private: wgkey.Generate(), Server: wgkey.Generate().Public(),
+		Grant: pairing.Grant{IPv4: netip.MustParseAddr("10.8.0.2"), Port: 51820}}
+	old, now := buildConf(res, "192.168.49.1", routesGuarded), buildConf(res, "192.168.49.1", routesOpen)
+	if !strings.HasSuffix(old, "\nAllowedIPs = 0.0.0.0/0, ::/0\n") ||
+		!strings.HasSuffix(now, "\nAllowedIPs = 0.0.0.0/1, 128.0.0.0/1, ::/1, 8000::/1\n") {
+		t.Fatal("the routes are not what WireGuard looks at")
+	}
+	if err := os.WriteFile(confPath(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		changed, err := openRoutes()
+		got, _ := os.ReadFile(confPath())
+		if err != nil || changed != want || string(got) != now {
+			t.Errorf("changed %v (want %v), %v, as expected: %v", changed, want, err, string(got) == now)
+		}
+	}
+	// A file this program did not write is left alone.
+	if err := os.WriteFile(confPath(), []byte(strings.Replace(old, "0.0.0.0/0", "10.0.0.0/8", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := openRoutes(); err == nil || changed {
+		t.Error("other routes taken for ours")
+	}
+	cfg, err := vpnclient.Parse(now) // the program reads the file itself
+	if err != nil || len(cfg.AllowedIPs) != 4 || cfg.Endpoint != "192.168.49.1:51820" {
+		t.Errorf("the configuration does not parse as written: %v", err)
 	}
 }
 

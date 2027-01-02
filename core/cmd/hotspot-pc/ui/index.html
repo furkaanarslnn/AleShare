@@ -442,6 +442,10 @@ footer .note svg { margin-top: 1px; }
       <button class="collapse" id="adv-toggle" aria-expanded="false"><h3>Gelişmiş</h3><svg class="i"><use href="#chevron"/></svg></button>
       <div id="adv" hidden>
         <div class="gap-12"></div>
+        <div class="row"><span class="tile" id="emulator-tile"><svg class="i s18"><use href="#laptop"/></svg></span>
+          <div class="grow"><div class="name" style="font-size:15px;line-height:22px">Emülatör desteği</div><div class="caption" id="d-emulator-caption"></div></div>
+          <button class="switch" role="switch" id="emulator" aria-label="Emülatör desteği"></button></div>
+        <div class="divider" style="margin:14px 0"></div>
         <div class="row"><span class="tile"><svg class="i s18"><use href="#refresh"/></svg></span>
           <div class="grow"><div class="name" style="font-size:15px;line-height:22px">Yeniden eşleştir</div><div class="caption">Telefonda bu bilgisayarı sildiysen ya da başka bir telefona geçtiysen.</div></div>
           <button class="outline-btn" id="repair">Başlat</button></div>
@@ -495,7 +499,7 @@ let checking = false; // GitHub is being asked because the button was pressed
 const live = typeof window.hsBoot === "function";
 const api = live ? {
   boot: () => window.hsBoot(), startSetup: () => window.hsStartSetup(), answer: (v, ok) => window.hsAnswer(v, ok),
-  setAutoJoin: (on) => window.hsSetAutoJoin(on), upgrade: () => window.hsUpgrade(), uninstall: () => window.hsUninstall(),
+  setAutoJoin: (on) => window.hsSetAutoJoin(on), setEmulator: (on) => window.hsSetEmulator(on), upgrade: () => window.hsUpgrade(), uninstall: () => window.hsUninstall(),
   connect: () => window.hsConnect(), openLog: () => window.hsOpenLog(), phone: (c) => window.hsPhone(c),
   openLocation: () => window.hsOpenLocation(),
   speedTest: () => window.hsSpeedTest(), online: () => window.hsOnline(), checkOnline: () => window.hsCheckOnline(),
@@ -714,6 +718,11 @@ function render() {
   $("d-autojoin-caption").textContent = state.autoJoin
     ? "Telefonda paylaşım başlayınca bu bilgisayar kendiliğinden bağlanır; paylaşım bitince eski Wi-Fi ağına döner."
     : "Kapalı. Telefonun Wi-Fi ağına kendin bağlanırsın; internet yine kendiliğinden gelir.";
+  $("emulator").setAttribute("aria-checked", String(!!state.emulator));
+  $("emulator-tile").classList.toggle("off", !state.emulator);
+  $("d-emulator-caption").textContent = state.emulator
+    ? "GameLoop gibi emülatörler ve sanal makineler internete çıkabilir."
+    : "GameLoop gibi bir emülatör ya da sanal makine internete çıkamıyorsa aç. Yönetici izni ister; bağlantın kesilmez.";
   $("upgrade").hidden = !state.canUpgrade;
   $("upgrade-text").innerHTML = state.installedVersion
     ? `Bu dosya AleShare <b>${esc(state.version)}</b> sürümü; bilgisayarda ${esc(state.installedVersion)} kurulu.`
@@ -732,7 +741,7 @@ function render() {
   $("d-check-caption").textContent = (state.onlineChecked ? "Son bakış: " + state.onlineChecked + ". " : "") + "Program birkaç saatte bir kendiliğinden de bakar.";
   $("log").innerHTML = (state.log || []).map((l) => `<div>${esc(l)}</div>`).join("") || "<div>Kayıt yok.</div>";
   renderPhone();
-  for (const b of ["autojoin", "repair", "uninstall", "upgrade-btn", "online-btn", "connect"]) $(b).disabled = busy;
+  for (const b of ["autojoin", "emulator", "repair", "uninstall", "upgrade-btn", "online-btn", "connect"]) $(b).disabled = busy;
 }
 
 function renderSetup() {
@@ -849,7 +858,7 @@ window.hsEvent = (e) => {
       if (e.action === "connect") { toast(e.error || "Telefonun ağına bağlandı", e.error ? 9000 : 3200); break; }
       // A change on the phone is no operation of this window: it must not free the buttons while an upgrade runs.
       if (e.action !== "phone") { busy = false; updating = false; }
-      const done = { online: "Güncellendi; pencere yeniden açılıyor", autojoin: "Otomatik bağlanma " + (state?.autoJoin ? "açık" : "kapalı"), upgrade: "Güncellendi", uninstall: "AleShare kaldırıldı", phone: "Telefon güncellendi" };
+      const done = { online: "Güncellendi; pencere yeniden açılıyor", autojoin: "Otomatik bağlanma " + (state?.autoJoin ? "açık" : "kapalı"), emulator: state?.emulator ? "Emülatör desteği açık" : "Emülatör desteği kapalı", upgrade: "Güncellendi", uninstall: "AleShare kaldırıldı", phone: "Telefon güncellendi" };
       if (e.action === "phone" && e.error) for (const k in pending) delete pending[k];
       toast(e.error ? e.error : done[e.action]);
       break;
@@ -894,6 +903,7 @@ $("start").onclick = startSetup;
 $("repair").onclick = startSetup;
 $("connect").onclick = () => { api.connect(); toast("Bağlanılıyor…", 30000); };
 $("autojoin").onclick = () => act(api.setAutoJoin, !state.autoJoin);
+$("emulator").onclick = () => act(api.setEmulator, !state.emulator);
 $("upgrade-btn").onclick = () => act(api.upgrade);
 $("online-btn").onclick = () => { updating = true; act(api.online).then(() => { if (!busy) { updating = false; render(); } }); };
 $("check-btn").onclick = async () => {
@@ -971,6 +981,7 @@ function preview() {
     startSetup: async () => scenes["Kurulum"](),
     answer: () => scenes["QR"](),
     setAutoJoin: async (on) => { base.autoJoin = on; await later(); window.hsEvent({ type: "state", state: base }); window.hsEvent({ type: "action", action: "autojoin" }); },
+    setEmulator: async (on) => { base.emulator = on; await later(); window.hsEvent({ type: "state", state: base }); window.hsEvent({ type: "action", action: "emulator" }); },
     upgrade: async () => { await later(); base.canUpgrade = false; window.hsEvent({ type: "state", state: base }); window.hsEvent({ type: "action", action: "upgrade" }); },
     uninstall: async () => { await later(); window.hsEvent({ type: "state", state: { ...base, installed: false } }); window.hsEvent({ type: "action", action: "uninstall" }); },
     connect: async () => { await later(); window.hsEvent({ type: "action", action: "connect" }); },

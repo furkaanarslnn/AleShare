@@ -135,8 +135,8 @@ type Options struct {
 	// If both are unset, such queries are dropped.
 	DNSUpstream netip.AddrPort
 	// Split, if it says yes at the time a flow starts, makes that flow send the start of its TLS handshake in pieces
-	// (see splitConn). Nil means no. It is asked only as a flow starts; after switching it off, CutSplit ends the
-	// flows that began in pieces.
+	// (see splitConn); a server that refuses that gets the start whole. Nil means no. It is asked only as a flow
+	// starts; after switching it off, CutSplit ends the flows that began in pieces.
 	Split func() bool
 	// IPv6 reports whether the host reaches the internet over IPv6. When it says
 	// no, the Resolver's AAAA answers are withheld, so clients use IPv4 at once
@@ -232,6 +232,7 @@ type Gateway struct {
 	dialing dialCount // connections being opened per client
 	pings   dialCount // echo requests waiting for their reply, per client
 	usage   usage     // the bytes per client, for ClientBytes
+	whole   wholeSet  // servers that refused a start in pieces (see splitConn)
 	prio    *priority // see Options.Priority
 }
 
@@ -452,16 +453,8 @@ func (g *Gateway) handleTCP(r *tcp.ForwarderRequest) {
 
 	// The forwarder runs us in our own goroutine, so we can dial first and
 	// only then accept: a failed dial turns into a RST the client sees at once.
-	if !g.dialing.begin(client.Addr()) {
-		r.Complete(true)
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
-	out, err := g.opts.Dialer.DialContext(ctx, "tcp", target.String())
-	cancel()
-	g.dialing.end(client.Addr())
+	out, err := g.dialTCP(context.Background(), client.Addr(), target)
 	if err != nil {
-		g.stats.dialErrors.Add(1)
 		r.Complete(true)
 		return
 	}
@@ -488,13 +481,33 @@ func (g *Gateway) handleTCP(r *tcp.ForwarderRequest) {
 	}
 	in := &stackConn{TCPConn: gonet.NewTCPConn(&wq, ep), ep: ep}
 	if g.opts.Split != nil && g.opts.Split() {
-		out = &splitConn{Conn: out, on: g.opts.Split, count: &g.stats.tcpSplit}
+		out = &splitConn{
+			Conn: out, on: g.opts.Split, count: &g.stats.tcpSplit, whole: &g.whole, addr: target.String(),
+			redial: func(ctx context.Context) (net.Conn, error) { return g.dialTCP(ctx, client.Addr(), target) },
+		}
 	}
 
 	g.stats.tcpTotal.Add(1)
 	g.stats.tcpActive.Add(1)
 	defer g.stats.tcpActive.Add(-1)
 	g.relayTCP(in, out, client.Addr())
+}
+
+var errTooManyDials = errors.New("gateway: the client has too many connections being opened")
+
+// dialTCP opens a connection to target for client, within what the client may have being opened at once.
+func (g *Gateway) dialTCP(ctx context.Context, client netip.Addr, target netip.AddrPort) (net.Conn, error) {
+	if !g.dialing.begin(client) {
+		return nil, errTooManyDials
+	}
+	defer g.dialing.end(client)
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	out, err := g.opts.Dialer.DialContext(ctx, "tcp", target.String())
+	if err != nil {
+		g.stats.dialErrors.Add(1)
+	}
+	return out, err
 }
 
 // stackConn is the client's end of a TCP flow, with the one thing gonet leaves out: closing it as broken.

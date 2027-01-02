@@ -119,7 +119,7 @@ func cmdPair(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, []byte(buildConf(res, ip)), 0o600); err != nil {
+	if err := os.WriteFile(*out, []byte(buildConf(res, ip, routesGuarded)), 0o600); err != nil {
 		return err
 	}
 	fmt.Printf("Eşleşti. Yapılandırma yazıldı: %s (özel anahtar içerir, kullandıktan sonra sil)\n", *out)
@@ -621,11 +621,9 @@ func doSetup(opts setupOptions, ui setupUI) error {
 	// Switching to the phone's network by itself is what makes it hands-off; "autojoin off" turns it off. Pairing
 	// an installation anew changes its keys, not what the user chose there.
 	autoJoin := opts.autoJoin
+	old, oldErr := loadSettings() // without one: everything as it comes
 	if !opts.autoJoinGiven {
-		autoJoin = true
-		if old, err := loadSettings(); err == nil {
-			autoJoin = old.AutoJoin
-		}
+		autoJoin = oldErr != nil || old.AutoJoin
 	}
 
 	ui.Step(stepInstall, "Kurulum tamamlanıyor…")
@@ -643,11 +641,11 @@ func doSetup(opts setupOptions, ui setupUI) error {
 		return fmt.Errorf("program kopyalanamadı: %w", err)
 	}
 	keepSiblingAPK(self) // the release folder's APK comes along, for the phones
-	if err := os.WriteFile(confPath(), []byte(buildConf(res, phone)), 0o600); err != nil {
+	if err := os.WriteFile(confPath(), []byte(buildConf(res, phone, routesOpen)), 0o600); err != nil {
 		return err
 	}
 	setMetered(profile)
-	if err := saveSettings(settings{Phone: phone, Profile: profile, AutoJoin: autoJoin, Version: version, Metered: true, Owner: currentAccount()}); err != nil {
+	if err := saveSettings(settings{Phone: phone, Profile: profile, AutoJoin: autoJoin, Emulator: old.Emulator, Version: version, Metered: true, Owner: currentAccount()}); err != nil {
 		return err
 	}
 	saveNextWifi(nil) // a change the phone announced to an earlier installation is not this one's business
@@ -997,6 +995,8 @@ func quietCommand(cmd string, args []string) error {
 	switch cmd {
 	case "autojoin":
 		return cmdAutoJoin(args)
+	case "emulator":
+		return cmdEmulator(args)
 	case "upgrade":
 		return cmdUpgrade(args)
 	case "uninstall":
@@ -1037,6 +1037,59 @@ func cmdAutoJoin(args []string) error {
 		}
 	}
 	return q.finish(err)
+}
+
+// cmdEmulator lets virtual machines of this computer onto the network while the tunnel is up, or stops that (see
+// settings.Emulator). The watcher service sees the change within two seconds; the tunnel stays up.
+func cmdEmulator(args []string) error {
+	fs := flag.NewFlagSet("emulator", flag.ContinueOnError)
+	q := addQuietFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	set, err := loadSettings()
+	if err != nil {
+		return q.finish(err)
+	}
+	if fs.NArg() != 1 || (fs.Arg(0) != "on" && fs.Arg(0) != "off") {
+		fmt.Printf("Emülatör desteği şu an %s. Değiştirmek için: AleShare emulator on|off\n", onOff(set.Emulator))
+		return nil
+	}
+	if q.needsRights() {
+		fmt.Println("Ayar yönetici izni ister. Windows'un onay penceresi açılacak...")
+		return relaunchElevated("emulator", args)
+	}
+	err = setEmulator(fs.Arg(0) == "on")
+	if err == nil && !*q.quiet {
+		fmt.Printf("Emülatör desteği %s.\n", onOff(fs.Arg(0) == "on"))
+	}
+	return q.finish(err)
+}
+
+func setEmulator(on bool) error {
+	defer lockReconcile()() // the watcher must not open the tunnel, or write the settings, half-way through this
+	set, err := loadSettings()
+	if err != nil {
+		return err
+	}
+	changed := false
+	if on { // a tunnel opened by a release older than 1.2.20 has WireGuard's own firewall, which knows no exception
+		if changed, err = openRoutes(); err != nil {
+			return fmt.Errorf("bağlantı ayarı yazılamadı: %w", err)
+		}
+	}
+	set.Emulator = on
+	if err := saveSettings(set); err != nil {
+		return err
+	}
+	logf("emülatör desteği %s", onOff(on))
+	if running, err := tunnelRunning(); err != nil || !running || !changed {
+		return err
+	}
+	if err := restartTunnel(); err != nil {
+		return fmt.Errorf("ayar kaydedildi ama bağlantı yeniden açılamadı (bir dakika içinde yeniden denenecek): %w", err)
+	}
+	return nil
 }
 
 func onOff(b bool) string {
@@ -1133,6 +1186,9 @@ func cmdReconcile() error {
 			logf("telefon yeniden yanıt veriyor")
 		}
 		logf("telefonun ağına girildi, bağlantı açılıyor")
+		if _, err := openRoutes(); err != nil {
+			logf("bağlantı ayarı yenilenemedi: %v", err) // the tunnel opens with what there is
+		}
 		return startTunnel()
 	case !want && running:
 		logf("telefonun ağından çıkıldı, bağlantı kapatılıyor")
@@ -1296,6 +1352,7 @@ func cmdStatus() error {
 		fmt.Printf("Ağın yeni adı:         %q (telefon geçiş yapıyor)\n", set.Next)
 	}
 	fmt.Printf("Otomatik bağlanma:     %s\n", onOff(set.AutoJoin))
+	fmt.Printf("Emülatör desteği:      %s\n", onOff(set.Emulator))
 	if nets, err := networks(); err == nil {
 		connected, _ := matchPhone(nets, set.Phone, set.Profile, set.Next)
 		fmt.Printf("Telefonun ağına bağlı: %v\n", connected)

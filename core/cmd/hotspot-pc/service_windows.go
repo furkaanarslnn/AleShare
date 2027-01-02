@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -54,6 +55,21 @@ func stopTunnel() error {
 			return err
 		}
 		return nil
+	})
+}
+
+// restartTunnel closes the tunnel, waits until it is down and opens it again.
+func restartTunnel() error {
+	return withService(func(s *mgr.Service) error {
+		st, err := s.Control(svc.Stop)
+		if err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+			return err
+		}
+		for i := 0; err == nil && st.State != svc.Stopped && i < 60; i++ {
+			time.Sleep(250 * time.Millisecond)
+			st, err = s.Query()
+		}
+		return s.Start()
 	})
 }
 

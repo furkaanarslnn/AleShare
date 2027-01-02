@@ -46,6 +46,7 @@ type windowState struct {
 	Network          string       `json:"network"`
 	Next             string       `json:"next"`
 	AutoJoin         bool         `json:"autoJoin"`
+	Emulator         bool         `json:"emulator"` // see settings.Emulator
 	OnNetwork        bool         `json:"onNetwork"`
 	Tunnel           string       `json:"tunnel"`
 	PhoneApp         int          `json:"phoneApp"`     // the newest app the phone had when last asked (0: not known)
@@ -128,6 +129,7 @@ func runWindow(setupNow bool) error {
 		"hsStartSetup":   g.startSetup,
 		"hsAnswer":       g.answer,
 		"hsSetAutoJoin":  g.setAutoJoin,
+		"hsSetEmulator":  g.setEmulator,
 		"hsUpgrade":      g.upgradeNow,
 		"hsUninstall":    g.uninstall,
 		"hsConnect":      g.connect,
@@ -203,6 +205,7 @@ func (g *window) collect() windowState {
 	}
 	s.Installed = true
 	s.InstalledVersion, s.Network, s.Next, s.AutoJoin = set.Version, set.Profile, set.Next, set.AutoJoin
+	s.Emulator = set.Emulator
 	s.Tunnel = serviceState()
 	s.OnNetwork = onPhone(set, s.Tunnel == serviceRunning)
 	if rel := loadReleases(); rel.PhoneApp > 0 {
@@ -351,6 +354,7 @@ func (g *window) act(name string, rest ...string) error {
 }
 
 func (g *window) setAutoJoin(on bool) error { return g.act("autojoin", onOffArg(on)) }
+func (g *window) setEmulator(on bool) error { return g.act("emulator", onOffArg(on)) }
 
 // upgradeNow installs this program (a newer release the user opened) over the installed one: through the watcher
 // service when it runs, which needs no consent prompt and does not look like malware settling in (see
@@ -729,7 +733,7 @@ func shellRun(verb, params string, show int32) error {
 	return err
 }
 
-// runElevated runs a command of this program (autojoin, upgrade, uninstall) with administrator rights and no
+// runElevated runs a command of this program (autojoin, emulator, upgrade, uninstall) with administrator rights and no
 // window of its own, and waits for it. The command writes its error, if any, to a file the window reads (see
 // quietFlags). A window that has the rights already runs it itself.
 func runElevated(cmd string, rest ...string) error {

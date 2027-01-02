@@ -91,6 +91,7 @@ Windows programı bağlantının durumunu ve telefonun bilgilerini gösterir; te
 | `AleShare.exe status` | Durumu gösterir |
 | `AleShare.exe check` | Daha yeni bir sürüm olup olmadığına bakar |
 | `AleShare.exe autojoin on` / `off` | Otomatik bağlanmayı açar ya da kapatır |
+| `AleShare.exe emulator on` / `off` | Emülatör desteğini açar ya da kapatır |
 | `AleShare.exe upgrade` | Bu dosyadaki sürümü mevcut kurulumun üzerine kurar |
 | `AleShare.exe uninstall` | Programı kaldırır |
 
@@ -108,6 +109,7 @@ Windows programı bağlantının durumunu ve telefonun bilgilerini gösterir; te
 - **Bağlı görünüyor ama internet yok:** telefonda paylaşımın açık olduğunu ve paylaşılan bağlantının (mobil veri ya da Wi-Fi) çalıştığını denetleyin.
 - **Paylaşım kendiliğinden duruyor:** telefonda Wi-Fi açık olmalıdır. Pil uyarısındaki **Düzelt** düğmesi arka plan kısıtlamasını kaldırır.
 - **Bazı siteler açılmıyor:** **Ayarlar → Paylaşım** bölümünde **Reklam engelleme**'yi kapatmayı ya da **AleDPI modu**'nu açmayı deneyin.
+- **Bilgisayardaki emülatör (GameLoop gibi) ya da sanal makine internete çıkamıyor:** Windows programında **Gelişmiş → Emülatör desteği**'ni açın ve emülatörü yeniden başlatın. Bağlantınız kesilmez.
 
 Çözemediğiniz sorunları [Issues](https://github.com/furkaanarslnn/AleShare/issues) sekmesinden bildirebilirsiniz.
 

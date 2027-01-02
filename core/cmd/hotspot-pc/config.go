@@ -25,6 +25,9 @@ type settings struct {
 	// AutoJoin lets the watcher service connect to the phone's network by itself when it is in range.
 	// Off unless the user asked for it: it moves this computer off whatever network it is on.
 	AutoJoin bool `json:"auto_join"`
+	// Emulator lets virtual machines of this computer (GameLoop, WSL) onto the network while the tunnel is up (see
+	// guard.go). Off unless the user asked for it.
+	Emulator bool `json:"emulator,omitempty"`
 	// Version is the release of the installed program (empty for installations older than 1.0.11).
 	Version string `json:"version,omitempty"`
 	// Metered says the phone's network was marked metered once (see setMetered); after that it is the user's.

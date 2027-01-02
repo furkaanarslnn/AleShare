@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
+	"net/http/httptest"
 	"net/netip"
 	"sync/atomic"
 	"testing"
@@ -130,5 +132,61 @@ func exchange(t *testing.T, c net.Conn, b []byte) {
 	got := make([]byte, len(b))
 	if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, b) {
 		t.Fatalf("%d bytes did not come back as sent: %v", len(b), err)
+	}
+}
+
+// pipeDialer reaches a server over pipes: each write of the gateway arrives as one segment.
+type pipeDialer struct {
+	dials atomic.Int64
+	serve func(net.Conn)
+}
+
+func (d *pipeDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	d.dials.Add(1)
+	near, far := net.Pipe()
+	go d.serve(far)
+	return near, nil
+}
+
+// begun is a connection of which the first bytes were read already.
+type begun struct {
+	net.Conn
+	first io.Reader
+}
+
+func (b begun) Read(p []byte) (int, error) { return b.first.Read(p) }
+
+// A server that closes a connection starting with a short segment, as a game's anti-cheat server does, is reached
+// with the splitting on: the client's TLS handshake, certificate and all, works on its first connection.
+func TestSplitRefusedByTheServer(t *testing.T) {
+	site := httptest.NewTLSServer(nil) // for its certificate
+	defer site.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(site.Certificate())
+	dialer := &pipeDialer{serve: func(c net.Conn) {
+		defer c.Close()
+		buf := make([]byte, 16384)
+		n, err := c.Read(buf)
+		if err != nil || n < 5 {
+			return
+		}
+		s := tls.Server(begun{c, io.MultiReader(bytes.NewReader(buf[:n]), c)}, &tls.Config{Certificates: site.TLS.Certificates})
+		io.Copy(s, s)
+	}}
+	tn := newTunnel(t, dialer, gateway.Options{Split: func() bool { return true }})
+	for i, want := range []int64{2, 3} { // the second flow goes whole at once
+		c, err := tn.tnet.DialTCPAddrPort(netip.MustParseAddrPort("203.0.113.9:443"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		exchange(t, tls.Client(c, &tls.Config{ServerName: "example.com", RootCAs: roots}), []byte("over TLS"))
+		c.Close()
+		if n := dialer.dials.Load(); n != want {
+			t.Errorf("flow %d: %d connections so far, want %d", i+1, n, want)
+		}
+	}
+	if n := tn.srv.Stats().TCPSplit; n != 1 {
+		t.Errorf("%d flows split, want 1", n)
 	}
 }

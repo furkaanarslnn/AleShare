@@ -114,6 +114,10 @@ func (watcher) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 	if err := ensureInbox(); err != nil { // an installation older than the inbox gets it here
 		logf("gelen kutusu hazırlanamadı: %v", err)
 	}
+	stopGuard := make(chan struct{})
+	guardDone := make(chan struct{})
+	go func() { defer close(guardDone); keepGuard(stopGuard) }()
+	defer func() { close(stopGuard); <-guardDone }()
 	look := time.NewTicker(wlanLookEvery)
 	defer look.Stop()
 	wifi := wlanStates()

@@ -29,6 +29,8 @@ func usage() {
   AleShare check        GitHub'da daha yeni bir sürüm var mı diye bakar
   AleShare licenses     programın yapıldığı açık kaynak bileşenlerin lisans metinlerini yazar
   AleShare autojoin on|off     telefonun ağı görününce bilgisayar kendiliğinden ona geçsin (yönetici izni ister)
+  AleShare emulator on|off     tünel açıkken emülatörler (GameLoop) ve sanal makineler internete çıkabilsin
+                        (yönetici izni ister)
   AleShare reconcile    (izleme hizmeti çalıştırır) telefonun ağındaysa tüneli açar, değilse kapatır
   AleShare upgrade      bu sürümün programını ve izleme hizmetini mevcut kurulumun üzerine yazar, yeniden eşleşmez (yönetici izni ister)
   AleShare uninstall    her şeyi kaldırır (yönetici izni ister)
@@ -107,6 +109,8 @@ func main() {
 		err = cmdStatus()
 	case "autojoin":
 		err = cmdAutoJoin(args)
+	case "emulator":
+		err = cmdEmulator(args)
 	case "reconcile":
 		err = cmdReconcile()
 	case "uninstall":
